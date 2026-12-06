@@ -10,10 +10,9 @@ import {
   emptyDb,
   getUser,
   isDomDark,
-  isValidDbShape,
   lsGetJson,
   lsSetJson,
-  normalizeDb,
+  parseStoredDb,
   readAuthId,
   writeAuthId,
 } from "./core";
@@ -116,6 +115,14 @@ export function parseHashRoute(rawHash: string): ParsedRoute {
 
 let nextToastId = 1;
 
+function readRawDb(): string | null {
+  try {
+    return window.localStorage.getItem(DB_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export function AprovaProvider({ children }: { children: ReactNode }): ReactElement {
   const [ready, setReady] = useState(false);
   const [db, setDb] = useState<AprovaDb>(() => emptyDb());
@@ -202,23 +209,11 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   useEffect(() => {
     let active = true;
     const boot = async (): Promise<void> => {
-      let raw: string | null = null;
-      try {
-        raw = window.localStorage.getItem(DB_KEY);
-      } catch {
-        raw = null;
-      }
+      const raw = readRawDb();
       let loaded: AprovaDb | null = null;
       if (raw !== null) {
-        try {
-          const parseUnknown: (text: string) => unknown = JSON.parse;
-          const parsed = parseUnknown(raw);
-          if (isValidDbShape(parsed)) {
-            loaded = normalizeDb(parsed);
-          } else {
-            throw new Error("Invalid DB shape");
-          }
-        } catch {
+        loaded = parseStoredDb(raw);
+        if (loaded === null) {
           try {
             window.localStorage.setItem(`aprova.db.corrupted.${String(Date.now())}`, raw);
           } catch {
@@ -227,7 +222,6 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
           if (active) {
             setCorruptedBackup(raw);
           }
-          loaded = null;
         }
       }
       if (loaded === null) {

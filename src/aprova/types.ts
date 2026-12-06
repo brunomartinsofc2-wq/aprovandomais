@@ -197,6 +197,13 @@ export type FollowActionResult = "followed" | "unfollowed" | "requested" | "canc
 
 export type LeagueTierId = "bronze" | "prata" | "ouro" | "diamante";
 
+export interface LeagueTierInfo {
+  tier: LeagueTierId;
+  name: string;
+  minLevel: number;
+  maxLevel: number | null;
+}
+
 export interface LeagueRow {
   user: User;
   weeklyXp: number;

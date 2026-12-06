@@ -365,7 +365,7 @@ export function ModalHost(): ReactElement | null {
         // noop
       };
     }
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousFocus = document.querySelector<HTMLElement>(":focus");
     const dialog = dialogRef.current;
     const selector =
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -378,10 +378,10 @@ export function ModalHost(): ReactElement | null {
       );
     };
     const initial = getFocusable();
-    if (initial[0] !== undefined) {
-      initial[0].focus();
-    } else {
+    if (initial[0] === undefined) {
       dialog?.focus();
+    } else {
+      initial[0].focus();
     }
 
     const onKeyDown = (e: KeyboardEvent): void => {

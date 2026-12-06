@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ReactElement } from "react";
 
-import { DemoTag, EmptyState, PhotoPicker, SubjectChip } from "../components/UiPrimitives";
+import { DemoTag, EmptyState, PhotoPicker, SubjectChip, openReportModal } from "../components/UiPrimitives";
 import {
   SUBJECTS,
   checkAchievements,
@@ -9,6 +9,7 @@ import {
   getSubject,
   getUser,
   grantXp,
+  isBlocked,
   isSubjectId,
   norm,
   photoSrc,
@@ -163,6 +164,9 @@ export function QaListPage(): ReactElement {
   const qNorm = norm(search).trim();
   const list = db.questions
     .filter((x) => {
+      if (isBlocked(db, me.id, x.userId)) {
+        return false;
+      }
       if (subject !== "all" && x.subject !== subject) {
         return false;
       }
@@ -311,14 +315,14 @@ export function QaListPage(): ReactElement {
 }
 
 export function QaDetailPage({ arg }: { arg: string }): ReactElement {
-  const { db, me, mutate, toast, confirm, navigate } = useAprova();
+  const { db, me, mutate, toast, confirm, navigate, openModal, closeModal } = useAprova();
   const [ansText, setAnsText] = useState("");
   const [err, setErr] = useState("");
   if (me === undefined) {
     return <div />;
   }
   const q = db.questions.find((x) => x.id === arg.replace("-", "_"));
-  if (q === undefined) {
+  if (q === undefined || isBlocked(db, me.id, q.userId)) {
     return (
       <div className="card">
         <EmptyState
@@ -332,12 +336,14 @@ export function QaDetailPage({ arg }: { arg: string }): ReactElement {
   }
   const author = getUser(db, q.userId);
   const mine = q.userId === me.id;
-  const answers = q.answers.toSorted(
-    (a, b) =>
-      Number(b.id === q.solution) - Number(a.id === q.solution) ||
-      b.likes.length - a.likes.length ||
-      a.at - b.at,
-  );
+  const answers = q.answers
+    .filter((a) => !isBlocked(db, me.id, a.userId))
+    .toSorted(
+      (a, b) =>
+        Number(b.id === q.solution) - Number(a.id === q.solution) ||
+        b.likes.length - a.likes.length ||
+        a.at - b.at,
+    );
 
   return (
     <div className="stack lg" style={{ maxWidth: 760, margin: "0 auto" }}>
@@ -389,7 +395,29 @@ export function QaDetailPage({ arg }: { arg: string }): ReactElement {
             >
               <Icon name="trash" /> Excluir
             </button>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => {
+                openReportModal(
+                  {
+                    reporterId: me.id,
+                    targetKind: "question",
+                    targetId: q.id,
+                    targetUserId: q.userId,
+                    label: "dúvida",
+                  },
+                  openModal,
+                  closeModal,
+                  mutate,
+                  toast,
+                );
+              }}
+            >
+              <Icon name="info" /> Denunciar
+            </button>
+          )}
         </div>
       </article>
 
@@ -520,7 +548,29 @@ export function QaDetailPage({ arg }: { arg: string }): ReactElement {
                     >
                       <Icon name="trash" /> Excluir
                     </button>
-                  ) : null}
+                  ) : (
+                    <button
+                      type="button"
+                      className="act-btn"
+                      onClick={() => {
+                        openReportModal(
+                          {
+                            reporterId: me.id,
+                            targetKind: "answer",
+                            targetId: a.id,
+                            targetUserId: a.userId,
+                            label: "resposta",
+                          },
+                          openModal,
+                          closeModal,
+                          mutate,
+                          toast,
+                        );
+                      }}
+                    >
+                      <Icon name="info" /> Denunciar
+                    </button>
+                  )}
                 </div>
               </div>
             );

@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { SOUNDS, audioEngine } from "../audio";
 import { PhotoPicker, SubjectChip } from "../components/UiPrimitives";
 import {
+  POMODORO_ALERTS_KEY,
   SUBJECTS,
   dayKey,
   dayMap,
@@ -16,7 +17,9 @@ import {
   lsDel,
   lsGetJson,
   lsSetJson,
+  maxAllowedMinutesForMeasured,
   onRecordSaved,
+  splitRecordByMidnight,
   uid,
 } from "../core";
 import { Icon } from "../icons";
@@ -274,6 +277,8 @@ export function RecordFormFields({
   submitLabel,
   onSubmit,
   leftAction,
+  maxMinutes = 960,
+  minutesHint,
 }: {
   initial: {
     photo: string;
@@ -299,6 +304,8 @@ export function RecordFormFields({
     visibility: Visibility;
   }) => void;
   leftAction?: ReactElement;
+  maxMinutes?: number;
+  minutesHint?: string;
 }): ReactElement {
   const [photo, setPhoto] = useState(initial.photo);
   const [subject, setSubject] = useState<SubjectId>(initial.subject);
@@ -316,8 +323,8 @@ export function RecordFormFields({
     const mins = Math.trunc(Number(minutes));
     const qs = Math.trunc(Number(questions || "0"));
     const nextErrs: Partial<Record<string, string>> = {};
-    if (!(mins >= 1 && mins <= 960)) {
-      nextErrs["minutes"] = "Informe entre 1 e 960 minutos.";
+    if (!(mins >= 1 && mins <= maxMinutes)) {
+      nextErrs["minutes"] = `Informe entre 1 e ${String(maxMinutes)} minutos.`;
     }
     if (!(qs >= 0 && qs <= 999)) {
       nextErrs["questions"] = "Informe entre 0 e 999 questões.";
@@ -397,13 +404,14 @@ export function RecordFormFields({
             id="f-rec-min"
             type="number"
             min={1}
-            max={960}
+            max={maxMinutes}
             inputMode="numeric"
             value={minutes}
             onChange={(e) => {
               setMinutes(e.target.value);
             }}
           />
+          {minutesHint === undefined ? null : <div className="hint">{minutesHint}</div>}
           {errs["minutes"] === undefined ? null : <div className="err" role="alert">{errs["minutes"]}</div>}
         </div>
         <div className={errs["questions"] === undefined ? "field" : "field bad"}>
@@ -526,11 +534,23 @@ export function openRecordEditorModal(
   mutate: ReturnType<typeof useAprova>["mutate"],
   toast: ReturnType<typeof useAprova>["toast"],
 ): void {
+  const maxMinutes =
+    rec.measuredSeconds === undefined
+      ? rec.manual === true
+        ? 960
+        : maxAllowedMinutesForMeasured(rec.seconds)
+      : maxAllowedMinutesForMeasured(rec.measuredSeconds);
   openModal({
     title: "Editar registro",
     size: "wide",
     content: (
       <RecordFormFields
+        maxMinutes={maxMinutes}
+        minutesHint={
+          rec.manual === true
+            ? "Registro manual (até 960 min)."
+            : `Limitado ao tempo medido + pequena margem (máx. ${String(maxMinutes)} min).`
+        }
         initial={{
           photo: rec.photo,
           subject: rec.subject,
@@ -549,7 +569,7 @@ export function openRecordEditorModal(
           </button>
         }
         onSubmit={(data) => {
-          mutate((draft) => {
+          const ok = mutate((draft) => {
             const target = draft.records.find((r) => r.id === rec.id);
             if (target !== undefined) {
               target.subject = data.subject;
@@ -564,8 +584,10 @@ export function openRecordEditorModal(
               target.editedAt = Date.now();
             }
           });
-          closeModal();
-          toast("Registro atualizado.", "ok");
+          if (ok) {
+            closeModal();
+            toast("Registro atualizado.", "ok");
+          }
         }}
       />
     ),
@@ -573,7 +595,7 @@ export function openRecordEditorModal(
 }
 
 export function StudyPage(): ReactElement {
-  const { db, me, mutate, navigate, toast, confirm } = useAprova();
+  const { db, me, mutate, navigate, toast, confirm, openModal, closeModal } = useAprova();
   const [cfg, setCfg] = useState<StudyConfig>(() => ({
     mode: "pomodoro",
     subject: "",
@@ -586,6 +608,30 @@ export function StudyPage(): ReactElement {
   }));
   const [subjErr, setSubjErr] = useState("");
   const [, setClockTick] = useState(0);
+  const [alertsOn, setAlertsOn] = useState<boolean>(() => lsGetJson<boolean>(POMODORO_ALERTS_KEY, true));
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | "unsupported">(() =>
+    typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported",
+  );
+
+  const togglePomodoroAlerts = async (): Promise<void> => {
+    const next = !alertsOn;
+    if (next && "Notification" in window && Notification.permission === "default") {
+      try {
+        const perm = await Notification.requestPermission();
+        setNotifPerm(perm);
+      } catch {
+        // ignore permission errors
+      }
+    }
+    setAlertsOn(next);
+    lsSetJson(POMODORO_ALERTS_KEY, next);
+    toast(
+      next
+        ? "Alertas do Pomodoro ativados (título da aba e notificação do navegador)."
+        : "Alertas do Pomodoro desativados.",
+      "ok",
+    );
+  };
 
   useEffect(() => {
     if (me === undefined) {
@@ -618,6 +664,8 @@ export function StudyPage(): ReactElement {
 
   const pending = lsGetJson<PendingSession | null>(pendingKey(me.id), null);
   if (pending !== null) {
+    const maxMinutes = maxAllowedMinutesForMeasured(pending.seconds);
+    const measuredMin = Math.max(1, Math.round(pending.seconds / 60));
     return (
       <div>
         <div className="page-head">
@@ -628,11 +676,13 @@ export function StudyPage(): ReactElement {
         </div>
         <section className="card" style={{ maxWidth: 760 }}>
           <RecordFormFields
+            maxMinutes={maxMinutes}
+            minutesHint={`Tempo medido: ${String(measuredMin)} min (ajustável até ${String(maxMinutes)} min).`}
             initial={{
               photo: "",
               subject: pending.subject,
               topic: pending.topic,
-              minutes: Math.max(1, Math.round(pending.seconds / 60)),
+              minutes: measuredMin,
               questions: 0,
               difficulty: "media",
               summary: "",
@@ -663,12 +713,13 @@ export function StudyPage(): ReactElement {
               </button>
             }
             onSubmit={(data) => {
-              const rec: StudyRecord = {
+              const baseRec: StudyRecord = {
                 id: uid("r"),
                 userId: me.id,
                 subject: data.subject,
                 topic: data.topic,
                 seconds: data.minutes * 60,
+                measuredSeconds: pending.seconds,
                 questions: data.questions,
                 difficulty: data.difficulty,
                 summary: data.summary,
@@ -681,15 +732,18 @@ export function StudyPage(): ReactElement {
                 shares: 0,
                 demo: false,
               };
+              const parts = splitRecordByMidnight(baseRec, pending.startedAt, pending.endedAt);
               let gained = 0;
               const ok = mutate((draft) => {
-                draft.records.push(rec);
-                gained = onRecordSaved(draft, rec);
+                for (const part of parts) {
+                  draft.records.push(part);
+                  gained += onRecordSaved(draft, part);
+                }
               });
               if (ok) {
                 lsDel(pendingKey(me.id));
                 toast(
-                  `Sessão salva${rec.visibility === "public" ? " e publicada" : " como privada"}! +${String(gained)} XP`,
+                  `Sessão salva${baseRec.visibility === "public" ? " e publicada" : " como privada"}${parts.length > 1 ? ` (dividida em ${String(parts.length)} dias)` : ""}! +${String(gained)} XP`,
                   "ok",
                 );
                 navigate("#inicio");
@@ -937,6 +991,72 @@ export function StudyPage(): ReactElement {
     setClockTick((n) => n + 1);
   };
 
+  const openManualEntryModal = (): void => {
+    openModal({
+      title: "Lançamento manual de estudo",
+      size: "wide",
+      content: (
+        <div className="stack">
+          <div className="note info">
+            Use para registrar estudos feitos fora do cronômetro. Registros manuais recebem a etiqueta <b>Manual</b> e rendem metade do XP de uma sessão cronometrada.
+          </div>
+          <RecordFormFields
+            maxMinutes={960}
+            minutesHint="Informe o tempo real estudado fora do app (até 960 min)."
+            initial={{
+              photo: "",
+              subject: cfg.subject === "" ? "mat" : cfg.subject,
+              topic: cfg.topic,
+              minutes: 30,
+              questions: 0,
+              difficulty: "media",
+              summary: "",
+              notes: "",
+              visibility: me.privacy.defaultVisibility,
+            }}
+            submitLabel="Salvar lançamento manual"
+            leftAction={
+              <button type="button" className="btn ghost" onClick={closeModal}>
+                Cancelar
+              </button>
+            }
+            onSubmit={(data) => {
+              const rec: StudyRecord = {
+                id: uid("r"),
+                userId: me.id,
+                subject: data.subject,
+                topic: data.topic,
+                seconds: data.minutes * 60,
+                questions: data.questions,
+                difficulty: data.difficulty,
+                summary: data.summary,
+                notes: data.notes,
+                photo: data.photo,
+                visibility: data.visibility,
+                createdAt: Date.now(),
+                likes: [],
+                comments: [],
+                shares: 0,
+                demo: false,
+                manual: true,
+              };
+              let gained = 0;
+              const ok = mutate((draft) => {
+                draft.records.push(rec);
+                gained = onRecordSaved(draft, rec);
+              });
+              if (ok) {
+                closeModal();
+                toast(`Lançamento manual salvo! +${String(gained)} XP`, "ok");
+                navigate("#inicio");
+              }
+            }}
+          />
+        </div>
+      ),
+    });
+  };
+
   return (
     <div>
       <div className="page-head">
@@ -944,6 +1064,9 @@ export function StudyPage(): ReactElement {
           <h1>Central de estudos</h1>
           <p>Escolha a matéria, ajuste o ritmo e comece. O tempo estudado alimenta o seu painel automaticamente.</p>
         </div>
+        <button type="button" className="btn soft" onClick={openManualEntryModal}>
+          <Icon name="edit" /> Lançamento manual
+        </button>
       </div>
       <div className="study-grid">
         <div className="stack lg">
@@ -1089,6 +1212,28 @@ export function StudyPage(): ReactElement {
                 <Icon name="play" fill /> Iniciar sessão
               </button>
             </form>
+            {pom ? (
+              <div className="row between wrap" style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
+                <div className="small">
+                  <b>Alertas de troca de fase</b>
+                  <div className="tiny muted">
+                    {notifPerm === "denied"
+                      ? "Notificações bloqueadas no navegador; o título da aba ainda piscará."
+                      : "Notificação do navegador e título da aba piscando ao terminar foco ou descanso."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={alertsOn ? "btn soft sm" : "btn ghost sm"}
+                  aria-pressed={alertsOn}
+                  onClick={() => {
+                    void togglePomodoroAlerts();
+                  }}
+                >
+                  <Icon name="bell" /> {alertsOn ? "Alertas ativos" : "Ativar alertas"}
+                </button>
+              </div>
+            ) : null}
           </section>
           <section className="card flat">
             <div className="row between">

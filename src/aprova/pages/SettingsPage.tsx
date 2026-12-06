@@ -2,15 +2,20 @@ import { useState } from "react";
 import type { ReactElement } from "react";
 
 import {
+  PBKDF2_ITERATIONS,
+  deleteUserAccount,
   exportUserData,
   getUser,
   hashPassword,
   lsDel,
   recordsOf,
+  toggleMuteUser,
   uid,
+  unblockUser,
   validateName,
   validatePassword,
   validateUsername,
+  verifyPassword,
 } from "../core";
 import { Icon } from "../icons";
 import { useAprova } from "../store";
@@ -50,31 +55,14 @@ function DeleteAccountForm({
       onSubmit={(e) => {
         e.preventDefault();
         void (async () => {
-          if (
-            user.pw === undefined ||
-            user.salt === undefined ||
-            (await hashPassword(pw, user.salt)) !== user.pw
-          ) {
+          const check = await verifyPassword(pw, user);
+          if (!check.ok) {
             setErr("Senha incorreta.");
             return;
           }
           const id = user.id;
           mutate((draft) => {
-            draft.users = draft.users.filter((u) => u.id !== id);
-            draft.records = draft.records.filter((r) => r.userId !== id);
-            draft.questions = draft.questions.filter((q) => q.userId !== id);
-            draft.materials = draft.materials.filter((m) => m.userId !== id);
-            draft.recs = draft.recs.filter((r) => r.userId !== id);
-            draft.follows = draft.follows.filter((x) => x.a !== id && x.b !== id);
-            draft.notifs = draft.notifs.filter((n) => n.to !== id);
-            draft.xp = draft.xp.filter((x) => x.userId !== id);
-            for (const r of draft.records) {
-              r.likes = r.likes.filter((x) => x !== id);
-              r.comments = r.comments.filter((c) => c.userId !== id);
-            }
-            for (const q of draft.questions) {
-              q.answers = q.answers.filter((a) => a.userId !== id);
-            }
+            deleteUserAccount(draft, id);
           });
           lsDel(timerKey(id));
           lsDel(pendingKey(id));
@@ -131,6 +119,14 @@ export function SettingsPage(): ReactElement {
   const th = me.settings.theme;
   const profileVisLabel =
     p.profile === "public" ? "todos" : p.profile === "followers" ? "só seguidores" : "só você";
+  const blockedUsers = db.blocks
+    .filter((b) => b.a === me.id)
+    .map((b) => getUser(db, b.b))
+    .filter((u) => u !== undefined);
+  const mutedUsers = db.mutes
+    .filter((m) => m.a === me.id)
+    .map((m) => getUser(db, m.b))
+    .filter((u) => u !== undefined);
 
   const saveAccount = (e: React.SyntheticEvent<HTMLFormElement>): void => {
     e.preventDefault();
@@ -163,10 +159,9 @@ export function SettingsPage(): ReactElement {
   const savePassword = async (e: React.SyntheticEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     const errs: PasswordErrors = {};
-    if (me.pw === undefined || me.salt === undefined) {
-      errs.current = "Conta sem senha.";
-    } else if ((await hashPassword(curPw, me.salt)) !== me.pw) {
-      errs.current = "Senha atual incorreta.";
+    const curCheck = await verifyPassword(curPw, me);
+    if (!curCheck.ok) {
+      errs.current = me.pw === undefined ? "Conta sem senha." : "Senha atual incorreta.";
     }
     const pe = validatePassword(nextPw);
     if (pe !== null) {
@@ -179,12 +174,13 @@ export function SettingsPage(): ReactElement {
       return;
     }
     const salt = uid("s");
-    const hashed = await hashPassword(nextPw, salt);
+    const hashed = await hashPassword(nextPw, salt, PBKDF2_ITERATIONS);
     mutate((draft) => {
       const u = getUser(draft, me.id);
       if (u !== undefined) {
         u.salt = salt;
         u.pw = hashed;
+        u.pwIter = PBKDF2_ITERATIONS;
       }
     });
     setCurPw("");
@@ -338,6 +334,79 @@ export function SettingsPage(): ReactElement {
             Visibilidade atual: <b>{profileVisLabel}</b>. Novos registros:{" "}
             <b>{p.defaultVisibility === "public" ? "públicos" : "privados"}</b>.
           </p>
+          <div style={{ marginTop: 10 }}>
+            <a className="link small" href="#privacidade">
+              <Icon name="file" /> Ler política de privacidade e termos de uso
+            </a>
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-h">
+            <h2><Icon name="users" /> Moderação e bloqueios</h2>
+          </div>
+          <div className="stack">
+            <div>
+              <b className="small">Usuários bloqueados ({blockedUsers.length})</b>
+              {blockedUsers.length > 0 ? (
+                <div className="stack" style={{ marginTop: 8 }}>
+                  {blockedUsers.map((u) => (
+                    <div className="row between" key={u.id}>
+                      <span className="small">
+                        <b>{u.name}</b> <span className="muted">@{u.username}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        onClick={() => {
+                          const ok = mutate((draft) => {
+                            unblockUser(draft, me.id, u.id);
+                          });
+                          if (ok) {
+                            toast(`${u.name} desbloqueado.`, "ok");
+                          }
+                        }}
+                      >
+                        Desbloquear
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="small muted" style={{ marginTop: 4 }}>Nenhum usuário bloqueado.</p>
+              )}
+            </div>
+            <div>
+              <b className="small">Usuários silenciados ({mutedUsers.length})</b>
+              {mutedUsers.length > 0 ? (
+                <div className="stack" style={{ marginTop: 8 }}>
+                  {mutedUsers.map((u) => (
+                    <div className="row between" key={u.id}>
+                      <span className="small">
+                        <b>{u.name}</b> <span className="muted">@{u.username}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        onClick={() => {
+                          const ok = mutate((draft) => {
+                            toggleMuteUser(draft, me.id, u.id);
+                          });
+                          if (ok) {
+                            toast(`${u.name} reativado no feed.`, "ok");
+                          }
+                        }}
+                      >
+                        Reativar no feed
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="small muted" style={{ marginTop: 4 }}>Nenhum usuário silenciado.</p>
+              )}
+            </div>
+          </div>
         </section>
 
         <section className="card">

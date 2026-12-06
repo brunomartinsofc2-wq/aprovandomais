@@ -145,7 +145,10 @@ function AprovaInner(): ReactElement {
           }
           if ("Notification" in window && Notification.permission === "granted") {
             try {
-              new Notification("APROVA · Pomodoro", { body: msg });
+              const notif = new Notification("APROVA · Pomodoro", { body: msg });
+              notif.addEventListener("click", () => {
+                window.focus();
+              });
             } catch {
               // ignore notification constructor errors
             }
@@ -323,14 +326,14 @@ function AprovaInner(): ReactElement {
                   type="button"
                   className="btn soft sm"
                   onClick={() => {
-                    void navigator.clipboard
-                      .writeText(corruptedBackup)
-                      .then(() => {
+                    void (async () => {
+                      try {
+                        await navigator.clipboard.writeText(corruptedBackup);
                         toast("Cópia dos dados corrompidos copiada.", "ok");
-                      })
-                      .catch(() => {
+                      } catch {
                         toast("Não foi possível copiar automaticamente.", "error");
-                      });
+                      }
+                    })();
                   }}
                 >
                   Copiar cópia de segurança

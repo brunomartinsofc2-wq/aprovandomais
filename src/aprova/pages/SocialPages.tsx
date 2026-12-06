@@ -7,16 +7,22 @@ import {
   EmptyState,
   PhotoPicker,
   SubjectChip,
+  openReportModal,
   squareAvatarImage,
 } from "../components/UiPrimitives";
 import {
   ACHIEVEMENTS,
   CATEGORIES,
   SUBJECTS,
+  approveFollowRequest,
+  blockUser,
+  canDiscoverUser,
+  canSeeFollowLists,
   canSeeProfile,
   canSeeRecord,
   computeLevel,
   computeStreak,
+  deleteStudyRecord,
   diffLabel,
   fmtAgo,
   fmtDur,
@@ -24,10 +30,15 @@ import {
   fmtNum,
   getFollowers,
   getFollowing,
+  getIncomingFollowRequests,
   getSubject,
   getUser,
   getUserFromArg,
+  hasBlocked,
+  hasPendingFollowRequest,
+  isBlocked,
   isFollowing,
+  isMuted,
   norm,
   photoSrc,
   plural,
@@ -35,18 +46,50 @@ import {
   profileHref,
   pushNotify,
   questionHref,
+  rejectFollowRequest,
   toggleFollowEdge,
+  toggleMuteUser,
   totalStats,
   totalXp,
   uid,
+  unblockUser,
   validateName,
   validateUsername,
 } from "../core";
 import { Icon, UserAvatar } from "../icons";
 import { useAprova } from "../store";
-import type { MaterialItem, ProfilePrivacy, RecommendationItem, StudyRecord, SubjectId, User, Visibility } from "../types";
+import type {
+  FollowActionResult,
+  MaterialItem,
+  ProfilePrivacy,
+  RecommendationItem,
+  StudyRecord,
+  SubjectId,
+  User,
+  Visibility,
+} from "../types";
 import { openMaterialModal } from "./LibraryPage";
 import { openRecordEditorModal } from "./StudyPage";
+
+function followToastText(res: FollowActionResult): string {
+  if (res === "followed") {
+    return "Você começou a seguir.";
+  }
+  if (res === "requested") {
+    return "Pedido para seguir enviado.";
+  }
+  if (res === "cancelled") {
+    return "Pedido para seguir cancelado.";
+  }
+  if (res === "blocked") {
+    return "Não é possível seguir este perfil.";
+  }
+  return "Você deixou de seguir.";
+}
+
+function followToastType(res: FollowActionResult): "ok" | "error" {
+  return res === "blocked" ? "error" : "ok";
+}
 
 export function openPrivacyModal(
   me: User,
@@ -207,12 +250,6 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
               className="btn"
               onClick={() => {
                 void navigator.clipboard.writeText(url).catch(() => false);
-                mutate((draft) => {
-                  const r = draft.records.find((x) => x.id === record.id);
-                  if (r !== undefined) {
-                    r.shares += 1;
-                  }
-                });
                 toast("Link copiado.", "ok");
                 closeModal();
               }}
@@ -241,6 +278,11 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
           </span>
         </div>
         <DemoTag demo={record.demo} />
+        {record.manual === true ? (
+          <span className="pill" title="Lançamento manual fora do cronômetro">
+            Manual
+          </span>
+        ) : null}
         {record.visibility === "public" ? null : (
           <span className="pill">
             <Icon name="lock" /> Privado
@@ -289,12 +331,14 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
                       danger: true,
                     });
                     if (yes) {
-                      mutate((draft) => {
-                        draft.records = draft.records.filter((x) => x.id !== record.id);
+                      const ok = mutate((draft) => {
+                        deleteStudyRecord(draft, record.id);
                       });
-                      toast("Registro excluído.");
-                      if (route.name === "post") {
-                        navigate("#perfil");
+                      if (ok) {
+                        toast("Registro excluído e XP recalculado.");
+                        if (route.name === "post") {
+                          navigate("#perfil");
+                        }
                       }
                     }
                   })();
@@ -302,7 +346,69 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
               },
             ]}
           />
-        ) : null}
+        ) : (
+          <ActionMenu
+            items={[
+              {
+                icon: "info",
+                label: "Denunciar publicação",
+                onClick: () => {
+                  openReportModal(
+                    {
+                      reporterId: me.id,
+                      targetKind: "post",
+                      targetId: record.id,
+                      targetUserId: record.userId,
+                      label: "publicação",
+                    },
+                    openModal,
+                    closeModal,
+                    mutate,
+                    toast,
+                  );
+                },
+              },
+              {
+                icon: "eyeOff",
+                label: isMuted(db, me.id, record.userId) ? "Reativar no feed" : "Silenciar autor",
+                onClick: () => {
+                  let mutedNow = false;
+                  const ok = mutate((draft) => {
+                    mutedNow = toggleMuteUser(draft, me.id, record.userId);
+                  });
+                  if (ok) {
+                    toast(mutedNow ? "Autor silenciado no seu feed." : "Autor reativado no feed.", "ok");
+                  }
+                },
+              },
+              {
+                icon: "shield",
+                label: "Bloquear autor",
+                onClick: () => {
+                  void (async () => {
+                    const yes = await confirm({
+                      title: `Bloquear ${author?.name ?? "este usuário"}?`,
+                      text: "Vocês deixarão de ver perfis, publicações e comentários um do outro.",
+                      ok: "Bloquear",
+                      danger: true,
+                    });
+                    if (yes) {
+                      const ok = mutate((draft) => {
+                        blockUser(draft, me.id, record.userId);
+                      });
+                      if (ok) {
+                        toast("Usuário bloqueado.", "ok");
+                        if (route.name === "post") {
+                          navigate("#comunidade");
+                        }
+                      }
+                    }
+                  })();
+                },
+              },
+            ]}
+          />
+        )}
       </div>
       <a href={postHref(record.id)} aria-label="Abrir publicação">
         <img
@@ -351,14 +457,15 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
         </button>
         <button type="button" className="act-btn" onClick={openShare}>
           <Icon name="share" />
-          {record.shares > 0 ? record.shares : ""}
-          <span className="sr">Compartilhar</span>
+          <span className="sr">Copiar link</span>
         </button>
       </div>
       {showComments ? (
         <div className="comments">
-          {record.comments.length > 0 ? (
-            record.comments.map((c) => {
+          {record.comments.some((c) => !isBlocked(db, me.id, c.userId)) ? (
+            record.comments
+              .filter((c) => !isBlocked(db, me.id, c.userId))
+              .map((c) => {
               const cu = getUser(db, c.userId);
               return (
                 <div className="cm" key={c.id}>
@@ -385,7 +492,32 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
                     >
                       <Icon name="x" />
                     </button>
-                  ) : null}
+                  ) : (
+                    <button
+                      type="button"
+                      className="act-btn"
+                      style={{ padding: 4 }}
+                      aria-label="Denunciar comentário"
+                      title="Denunciar comentário"
+                      onClick={() => {
+                        openReportModal(
+                          {
+                            reporterId: me.id,
+                            targetKind: "comment",
+                            targetId: c.id,
+                            targetUserId: c.userId,
+                            label: "comentário",
+                          },
+                          openModal,
+                          closeModal,
+                          mutate,
+                          toast,
+                        );
+                      }}
+                    >
+                      <Icon name="info" />
+                    </button>
+                  )}
                 </div>
               );
             })
@@ -397,10 +529,10 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
             onSubmit={(e) => {
               e.preventDefault();
               const text = commentText.trim();
-              if (text === "") {
+              if (text === "" || isBlocked(db, me.id, record.userId)) {
                 return;
               }
-              mutate((draft) => {
+              const ok = mutate((draft) => {
                 const r = draft.records.find((x) => x.id === record.id);
                 if (r !== undefined) {
                   r.comments.push({ id: uid("c"), userId: me.id, text, at: Date.now() });
@@ -414,8 +546,10 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
                   );
                 }
               });
-              setCommentText("");
-              setCommentsOpen(true);
+              if (ok) {
+                setCommentText("");
+                setCommentsOpen(true);
+              }
             }}
           >
             <label className="sr" htmlFor={`cm-${record.id}`}>Comentário</label>
@@ -493,7 +627,11 @@ export function CommunityPage(): ReactElement {
   const fol = new Set([...getFollowing(db, me.id), me.id]);
   const feedItems: Array<{ id: string; at: number; kind: "post"; rec: StudyRecord } | { id: string; at: number; kind: "rec"; item: RecommendationItem }> = [];
   for (const r of db.records) {
-    if (r.visibility !== "public" || !canSeeRecord(db, me.id, r)) {
+    if (
+      r.visibility !== "public" ||
+      !canSeeRecord(db, me.id, r) ||
+      isMuted(db, me.id, r.userId)
+    ) {
       continue;
     }
     const match = feedTab === "discover" ? r.userId !== me.id && !fol.has(r.userId) : fol.has(r.userId);
@@ -503,28 +641,35 @@ export function CommunityPage(): ReactElement {
   }
   if (feedTab === "following") {
     for (const rc of db.recs) {
-      if (fol.has(rc.userId) && canSeeProfile(db, me.id, getUser(db, rc.userId))) {
+      if (
+        fol.has(rc.userId) &&
+        !isMuted(db, me.id, rc.userId) &&
+        canSeeProfile(db, me.id, getUser(db, rc.userId))
+      ) {
         feedItems.push({ id: `rc-${rc.id}`, at: rc.createdAt, kind: "rec", item: rc });
       }
     }
   }
-  feedItems.toSorted((a, b) => b.at - a.at);
+  const sortedFeed = feedItems.toSorted((a, b) => b.at - a.at);
 
   const followingSet = new Set(getFollowing(db, me.id));
   const candidates = db.users
-    .filter((u) => u.id !== me.id && !followingSet.has(u.id))
+    .filter((u) => canDiscoverUser(db, me.id, u) && !followingSet.has(u.id))
     .toSorted((a, b) => getFollowers(db, b.id).length - getFollowers(db, a.id).length)
     .slice(0, 5);
   const topMats: Array<MaterialItem> = [...db.materials]
+    .filter((m) => !isBlocked(db, me.id, m.userId))
     .toSorted((a, b) => b.saves.length - a.saves.length)
     .slice(0, 4);
 
   const handleFollow = (targetId: string): void => {
-    let on = false;
-    mutate((draft) => {
-      on = toggleFollowEdge(draft, me.id, targetId);
+    let res: FollowActionResult = "unfollowed";
+    const ok = mutate((draft) => {
+      res = toggleFollowEdge(draft, me.id, targetId);
     });
-    toast(on ? "Você começou a seguir." : "Você deixou de seguir.", "ok");
+    if (ok) {
+      toast(followToastText(res), followToastType(res));
+    }
   };
 
   return (
@@ -562,8 +707,8 @@ export function CommunityPage(): ReactElement {
               Descobrir
             </button>
           </div>
-          {feedItems.length > 0 ? (
-            feedItems.map((entry) =>
+          {sortedFeed.length > 0 ? (
+            sortedFeed.map((entry) =>
               entry.kind === "post" ? (
                 <PostCard key={entry.id} record={entry.rec} />
               ) : (
@@ -603,7 +748,9 @@ export function CommunityPage(): ReactElement {
               <h2>Quem seguir</h2>
             </div>
             {candidates.length > 0 ? (
-              candidates.map((u) => (
+              candidates.map((u) => {
+                const reqPending = hasPendingFollowRequest(db, me.id, u.id);
+                return (
                 <div className="person" key={u.id}>
                   <UserAvatar user={u} />
                   <div className="grow" style={{ minWidth: 0 }}>
@@ -617,15 +764,16 @@ export function CommunityPage(): ReactElement {
                   </div>
                   <button
                     type="button"
-                    className="btn soft sm"
+                    className={reqPending ? "btn ghost sm" : "btn soft sm"}
                     onClick={() => {
                       handleFollow(u.id);
                     }}
                   >
-                    Seguir
+                    {reqPending ? "Solicitado" : "Seguir"}
                   </button>
                 </div>
-              ))
+                );
+              })
             ) : (
               <p className="small muted">Você já segue todo mundo por aqui.</p>
             )}
@@ -664,7 +812,7 @@ export function CommunityPage(): ReactElement {
 }
 
 export function PostDetailPage({ arg }: { arg: string }): ReactElement {
-  const { db, me } = useAprova();
+  const { db, me, navigate } = useAprova();
   if (me === undefined) {
     return <div />;
   }
@@ -688,7 +836,11 @@ export function PostDetailPage({ arg }: { arg: string }): ReactElement {
         type="button"
         className="link"
         onClick={() => {
-          window.history.back();
+          if (window.history.length > 1) {
+            window.history.back();
+          } else {
+            navigate("#comunidade");
+          }
         }}
       >
         ← Voltar
@@ -815,7 +967,7 @@ function EditProfileForm({
 }
 
 export function ProfilePage({ arg }: { arg: string }): ReactElement {
-  const { db, me, mutate, openModal, closeModal, toast } = useAprova();
+  const { db, me, mutate, openModal, closeModal, toast, confirm, navigate } = useAprova();
   if (me === undefined) {
     return <div />;
   }
@@ -833,15 +985,57 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
     );
   }
   const own = u.id === me.id;
+  if (!own && isBlocked(db, me.id, u.id)) {
+    const iBlocked = hasBlocked(db, me.id, u.id);
+    return (
+      <div className="card">
+        <EmptyState
+          icon="shield"
+          title="Perfil indisponível"
+          text={
+            iBlocked
+              ? "Você bloqueou este usuário. Desbloqueie para voltar a interagir."
+              : "Este perfil não está disponível para você."
+          }
+          action={
+            iBlocked ? (
+              <button
+                type="button"
+                className="btn soft"
+                onClick={() => {
+                  const ok = mutate((draft) => {
+                    unblockUser(draft, me.id, u.id);
+                  });
+                  if (ok) {
+                    toast("Usuário desbloqueado.", "ok");
+                  }
+                }}
+              >
+                Desbloquear
+              </button>
+            ) : (
+              <a className="btn" href="#comunidade">Voltar à comunidade</a>
+            )
+          }
+        />
+      </div>
+    );
+  }
   const fl = getFollowers(db, u.id);
   const fg = getFollowing(db, u.id);
   const canSee = canSeeProfile(db, me.id, u);
+  const canSeeLists = canSeeFollowLists(db, me.id, u);
   const isF = isFollowing(db, me.id, u.id);
+  const reqPending = hasPendingFollowRequest(db, me.id, u.id);
+  const incomingRequests = own ? getIncomingFollowRequests(db, me.id) : [];
   const pubCount = db.records.filter(
     (r) => r.userId === u.id && (own || (canSee && r.visibility === "public")),
   ).length;
 
   const openPeopleModal = (kind: "followers" | "following"): void => {
+    if (!canSeeLists) {
+      return;
+    }
     const ids = kind === "followers" ? fl : fg;
     openModal({
       title: kind === "followers" ? "Seguidores" : "Seguindo",
@@ -851,10 +1045,11 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
           <div className="stack">
             {ids.map((id) => {
               const x = getUser(db, id);
-              if (x === undefined) {
+              if (x === undefined || isBlocked(db, me.id, x.id)) {
                 return null;
               }
               const followingX = isFollowing(db, me.id, x.id);
+              const reqX = hasPendingFollowRequest(db, me.id, x.id);
               return (
                 <div className="person" key={x.id}>
                   <UserAvatar user={x} />
@@ -862,19 +1057,21 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
                     <b>{x.name}</b>
                     <div className="tiny muted">@{x.username}</div>
                   </a>
-                  {x.id === me.id ? null : (
+                  {x.id === me.id || x.privacy.profile === "private" ? null : (
                     <button
                       type="button"
                       className="btn soft sm"
                       onClick={() => {
-                        let on = false;
-                        mutate((draft) => {
-                          on = toggleFollowEdge(draft, me.id, x.id);
+                        let res: FollowActionResult = "unfollowed";
+                        const ok = mutate((draft) => {
+                          res = toggleFollowEdge(draft, me.id, x.id);
                         });
-                        toast(on ? "Você começou a seguir." : "Você deixou de seguir.", "ok");
+                        if (ok) {
+                          toast(followToastText(res), followToastType(res));
+                        }
                       }}
                     >
-                      {followingX ? "Seguindo" : "Seguir"}
+                      {followingX ? "Seguindo" : reqX ? "Solicitado" : "Seguir"}
                     </button>
                   )}
                 </div>
@@ -914,7 +1111,11 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
           {canSee ? (
             <>
               <p style={{ margin: "10px 0", maxWidth: "60ch" }}>
-                {u.bio === "" ? own : u.bio? "Adicione uma biografia para contar sua história." : ""}
+                {u.bio === ""
+                  ? own
+                    ? "Adicione uma biografia para contar sua história."
+                    : ""
+                  : u.bio}
               </p>
               <div className="row wrap">
                 {u.favorites.map((f) => (
@@ -941,19 +1142,84 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              className={isF ? "btn ghost" : "btn"}
-              onClick={() => {
-                let on = false;
-                mutate((draft) => {
-                  on = toggleFollowEdge(draft, me.id, u.id);
-                });
-                toast(on ? "Você começou a seguir." : "Você deixou de seguir.", "ok");
-              }}
-            >
-              {isF ? "Seguindo" : "Seguir"}
-            </button>
+            <div className="row wrap">
+              {u.privacy.profile === "private" ? null : (
+                <button
+                  type="button"
+                  className={isF || reqPending ? "btn ghost" : "btn"}
+                  onClick={() => {
+                    let res: FollowActionResult = "unfollowed";
+                    const ok = mutate((draft) => {
+                      res = toggleFollowEdge(draft, me.id, u.id);
+                    });
+                    if (ok) {
+                      toast(followToastText(res), followToastType(res));
+                    }
+                  }}
+                >
+                  {isF ? "Seguindo" : reqPending ? "Solicitado" : "Seguir"}
+                </button>
+              )}
+              <ActionMenu
+                items={[
+                  {
+                    icon: "eyeOff",
+                    label: isMuted(db, me.id, u.id) ? "Reativar no feed" : "Silenciar",
+                    onClick: () => {
+                      let mutedNow = false;
+                      const ok = mutate((draft) => {
+                        mutedNow = toggleMuteUser(draft, me.id, u.id);
+                      });
+                      if (ok) {
+                        toast(mutedNow ? "Usuário silenciado no feed." : "Usuário reativado no feed.", "ok");
+                      }
+                    },
+                  },
+                  {
+                    icon: "shield",
+                    label: "Bloquear",
+                    onClick: () => {
+                      void (async () => {
+                        const yes = await confirm({
+                          title: `Bloquear ${u.name}?`,
+                          text: "Vocês não verão mais perfis, publicações ou comentários um do outro.",
+                          ok: "Bloquear",
+                          danger: true,
+                        });
+                        if (yes) {
+                          const ok = mutate((draft) => {
+                            blockUser(draft, me.id, u.id);
+                          });
+                          if (ok) {
+                            toast("Usuário bloqueado.", "ok");
+                            navigate("#comunidade");
+                          }
+                        }
+                      })();
+                    },
+                  },
+                  {
+                    icon: "info",
+                    label: "Denunciar perfil",
+                    onClick: () => {
+                      openReportModal(
+                        {
+                          reporterId: me.id,
+                          targetKind: "profile",
+                          targetId: u.id,
+                          targetUserId: u.id,
+                          label: "perfil",
+                        },
+                        openModal,
+                        closeModal,
+                        mutate,
+                        toast,
+                      );
+                    },
+                  },
+                ]}
+              />
+            </div>
           )}
           <div className="pstats">
             <div>
@@ -962,7 +1228,7 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
             </div>
             <button
               type="button"
-              disabled={!own && !u.privacy.showFollowLists}
+              disabled={!canSeeLists}
               onClick={() => {
                 openPeopleModal("followers");
               }}
@@ -972,7 +1238,7 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
             </button>
             <button
               type="button"
-              disabled={!own && !u.privacy.showFollowLists}
+              disabled={!canSeeLists}
               onClick={() => {
                 openPeopleModal("following");
               }}
@@ -997,7 +1263,9 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
             text={
               u.privacy.profile === "private"
                 ? "Essa pessoa mantém o diário de estudos privado."
-                : "Siga essa pessoa para ver o diário de estudos dela."
+                : reqPending
+                  ? "Seu pedido para seguir está aguardando aprovação."
+                  : "Envie um pedido para seguir e ver o diário de estudos dela."
             }
           />
         </div>
@@ -1018,6 +1286,61 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
   return (
     <div className="stack lg">
       {head}
+      {own && incomingRequests.length > 0 ? (
+        <section className="card">
+          <div className="card-h">
+            <h2><Icon name="users" /> Pedidos para seguir</h2>
+            <span className="pill">{incomingRequests.length}</span>
+          </div>
+          <div className="stack">
+            {incomingRequests.map((req) => {
+              const requester = getUser(db, req.from);
+              if (requester === undefined) {
+                return null;
+              }
+              return (
+                <div className="person" key={req.from}>
+                  <UserAvatar user={requester} />
+                  <div className="grow">
+                    <a href={profileHref(requester)}><b>{requester.name}</b></a>
+                    <div className="tiny muted">@{requester.username} · {fmtAgo(req.at)}</div>
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => {
+                        const ok = mutate((draft) => {
+                          approveFollowRequest(draft, me.id, req.from);
+                        });
+                        if (ok) {
+                          toast(`${requester.name} agora segue você.`, "ok");
+                        }
+                      }}
+                    >
+                      Aceitar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      onClick={() => {
+                        const ok = mutate((draft) => {
+                          rejectFollowRequest(draft, me.id, req.from);
+                        });
+                        if (ok) {
+                          toast("Pedido recusado.");
+                        }
+                      }}
+                    >
+                      Recusar
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
       <div className="grid cols-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
         {showStats ? (
           <section className="card">
@@ -1118,23 +1441,35 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
 }
 
 export function SearchPage(): ReactElement {
-  const { db, me, query, mutate, toast, openModal, closeModal, confirm } = useAprova();
+  const { db, me, query, setQuery, mutate, toast, openModal, closeModal, confirm } = useAprova();
+  const [localQ, setLocalQ] = useState(query);
   if (me === undefined) {
     return <div />;
   }
   const q = norm(query).trim();
   const has = (...fields: ReadonlyArray<string>): boolean => fields.some((f) => norm(f).includes(q));
-  const people = q === "" ? [] : db.users.filter((u) => u.id !== me.id && has(u.name, u.username));
+  const people =
+    q === ""
+      ? []
+      : db.users.filter((u) => canDiscoverUser(db, me.id, u) && has(u.name, u.username));
   const recs =
     q === ""
       ? []
       : db.records.filter((r) => canSeeRecord(db, me.id, r) && has(r.topic, r.summary, getSubject(r.subject).name));
   const qs =
-    q === "" ? [] : db.questions.filter((x) => has(x.text, x.topic, getSubject(x.subject).name));
+    q === ""
+      ? []
+      : db.questions.filter(
+          (x) => !isBlocked(db, me.id, x.userId) && has(x.text, x.topic, getSubject(x.subject).name),
+        );
   const ms =
     q === ""
       ? []
-      : db.materials.filter((m) => has(m.title, m.description, m.topic, m.keywords.join(" ")));
+      : db.materials.filter(
+          (m) =>
+            !isBlocked(db, me.id, m.userId) &&
+            has(m.title, m.description, m.topic, m.keywords.join(" ")),
+        );
   const totalFound = people.length + recs.length + qs.length + ms.length;
 
   return (
@@ -1145,12 +1480,36 @@ export function SearchPage(): ReactElement {
           <p>{q === "" ? "Digite algo na barra de pesquisa." : `Resultados para “${query}”`}</p>
         </div>
       </div>
+      <form
+        className="search"
+        role="search"
+        style={{ display: "block", maxWidth: 520, marginBottom: 18 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          setQuery(localQ.trim());
+        }}
+      >
+        <label className="sr" htmlFor="page-search">Pesquisar estudantes e conteúdos</label>
+        <Icon name="search" />
+        <input
+          id="page-search"
+          type="search"
+          placeholder="Pesquisar estudantes, assuntos, dúvidas ou materiais"
+          autoComplete="off"
+          value={localQ}
+          onChange={(e) => {
+            setLocalQ(e.target.value);
+            setQuery(e.target.value);
+          }}
+        />
+      </form>
       <div className="stack lg">
         {people.length > 0 ? (
           <section className="card">
             <h2 style={{ marginBottom: 8 }}>Estudantes</h2>
             {people.map((u) => {
               const fol = isFollowing(db, me.id, u.id);
+              const reqPending = hasPendingFollowRequest(db, me.id, u.id);
               return (
                 <div className="person" key={u.id}>
                   <UserAvatar user={u} />
@@ -1160,16 +1519,18 @@ export function SearchPage(): ReactElement {
                   </div>
                   <button
                     type="button"
-                    className="btn soft sm"
+                    className={fol || reqPending ? "btn ghost sm" : "btn soft sm"}
                     onClick={() => {
-                      let on = false;
-                      mutate((draft) => {
-                        on = toggleFollowEdge(draft, me.id, u.id);
+                      let res: FollowActionResult = "unfollowed";
+                      const ok = mutate((draft) => {
+                        res = toggleFollowEdge(draft, me.id, u.id);
                       });
-                      toast(on ? "Você começou a seguir." : "Você deixou de seguir.", "ok");
+                      if (ok) {
+                        toast(followToastText(res), followToastType(res));
+                      }
                     }}
                   >
-                    {fol ? "Seguindo" : "Seguir"}
+                    {fol ? "Seguindo" : reqPending ? "Solicitado" : "Seguir"}
                   </button>
                 </div>
               );

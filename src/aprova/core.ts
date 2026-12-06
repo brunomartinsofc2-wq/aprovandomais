@@ -12,7 +12,7 @@ import type {
   GoalLogEntry,
   LeagueRow,
   LeagueStandings,
-  LeagueTierId,
+  LeagueTierInfo,
   LevelInfo,
   MaterialCategory,
   NotifType,
@@ -356,11 +356,22 @@ export function normalizeDb(raw: Partial<AprovaDb>): AprovaDb {
   };
 }
 
-export function isValidDbShape(value: unknown): value is Partial<AprovaDb> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
+const storedDbContract = z.object({
+  users: z.array(z.looseObject({})),
+  records: z.array(z.looseObject({})),
+});
+
+export function parseStoredDb(raw: string): AprovaDb | null {
+  try {
+    const parseDb: (text: string) => Partial<AprovaDb> | null = JSON.parse;
+    const parsed = parseDb(raw);
+    if (!storedDbContract.safeParse(parsed).success || parsed === null) {
+      return null;
+    }
+    return normalizeDb(parsed);
+  } catch {
+    return null;
   }
-  return "users" in value && Array.isArray(value.users) && "records" in value && Array.isArray(value.records);
 }
 
 export function lsGetJson<T>(key: string, fallback: T): T {
@@ -1041,12 +1052,21 @@ export function computeLevel(total: number): LevelInfo {
   };
 }
 
-export const DAILY_XP_CAPS: Partial<Record<string, number>> = {
-  session: 100,
-  answer: 60,
-  solution: 120,
-  material: 60,
-};
+function dailyXpCapFor(type: string): number | undefined {
+  if (type === "session") {
+    return 100;
+  }
+  if (type === "answer") {
+    return 60;
+  }
+  if (type === "solution") {
+    return 120;
+  }
+  if (type === "material") {
+    return 60;
+  }
+  return undefined;
+}
 
 export function maxAllowedMinutesForMeasured(measuredSeconds: number): number {
   const measuredMin = Math.max(1, Math.round(measuredSeconds / 60));
@@ -1112,7 +1132,7 @@ export function grantXp(
   if (ref !== "" && db.xp.some((e) => e.userId === userId && e.ref === ref)) {
     return false;
   }
-  const cap = DAILY_XP_CAPS[type];
+  const cap = dailyXpCapFor(type);
   let award = xp;
   if (cap !== undefined) {
     const k = dayKey(at);
@@ -1436,12 +1456,7 @@ export function deleteUserAccount(db: AprovaDb, userId: string): void {
   }
 }
 
-export function getLeagueTier(level: number): {
-  tier: LeagueTierId;
-  name: string;
-  minLevel: number;
-  maxLevel: number | null;
-} {
+export function getLeagueTier(level: number): LeagueTierInfo {
   if (level <= 2) {
     return { tier: "bronze", name: "Liga Bronze", minLevel: 1, maxLevel: 2 };
   }
@@ -1491,15 +1506,18 @@ export function computeWeeklyLeague(
   const promoteCount = info.tier === "diamante" || n < 2 ? 0 : Math.max(1, Math.floor(n * 0.3));
   const relegateCount = info.tier === "bronze" || n < 4 ? 0 : Math.max(1, Math.floor(n * 0.2));
 
-  const rows: Array<LeagueRow> = sorted.map((row, idx) => {
-    let zone: "promote" | "relegate" | "stay" = "stay";
-    if (idx < promoteCount) {
-      zone = "promote";
-    } else if (relegateCount > 0 && idx >= n - relegateCount) {
-      zone = "relegate";
+  for (let idx = 0; idx < sorted.length; idx += 1) {
+    const row = sorted[idx];
+    if (row === undefined) {
+      continue;
     }
-    return { ...row, zone };
-  });
+    if (idx < promoteCount) {
+      row.zone = "promote";
+    } else if (relegateCount > 0 && idx >= n - relegateCount) {
+      row.zone = "relegate";
+    }
+  }
+  const rows = sorted;
 
   const myRank = rows.findIndex((r) => r.user.id === viewerId);
   return {

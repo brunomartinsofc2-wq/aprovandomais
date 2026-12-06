@@ -7,11 +7,13 @@ import {
   checkAchievements,
   computeLevel,
   computeStreak,
+  computeWeeklyLeague,
   dayKey,
   fmtAgo,
   fmtNum,
   getChallengeStates,
   grantXp,
+  isBlocked,
   monthStart,
   plural,
   profileHref,
@@ -23,19 +25,20 @@ import { useAprova } from "../store";
 import type { User } from "../types";
 
 const XP_RULES: ReadonlyArray<readonly [string, string]> = [
-  ["Registrar sessão de estudo", "20 XP + bônus por tempo e questões (até 3 por dia)"],
+  ["Registrar sessão cronometrada", "20 XP + bônus por tempo e questões (limite de 100 XP/dia)"],
+  ["Lançamento manual", "50% do XP de uma sessão cronometrada"],
   ["Estudar no dia (constância)", "+10 XP por dia estudado"],
   ["Sequências", "+50 XP aos 7 dias, +100 aos 14, +250 aos 30"],
   ["Meta diária / semanal", "+15 XP / +50 XP"],
-  ["Responder dúvida", "+15 XP"],
-  ["Resposta marcada como solução", "+40 XP"],
-  ["Publicar material", "+30 XP"],
+  ["Responder dúvida", "+15 XP (limite de 60 XP/dia)"],
+  ["Resposta marcada como solução", "+40 XP (limite de 120 XP/dia)"],
+  ["Publicar material", "+30 XP (limite de 60 XP/dia)"],
   ["Desafios semanais", "30 a 60 XP cada"],
 ];
 
 export function RankingPage(): ReactElement {
   const { db, me, mutate, toast } = useAprova();
-  const [tab, setTab] = useState<"week" | "month" | "all">("week");
+  const [tab, setTab] = useState<"league" | "week" | "month" | "all">("league");
   if (me === undefined) {
     return <div />;
   }
@@ -43,11 +46,12 @@ export function RankingPage(): ReactElement {
   const from =
     tab === "week" ? weekStart(now).getTime() : tab === "month" ? monthStart(now).getTime() : 0;
   const rows = db.users
-    .filter((u) => u.privacy.profile !== "private" || u.id === me.id)
+    .filter((u) => u.id === me.id || (u.privacy.profile !== "private" && !isBlocked(db, me.id, u.id)))
     .map((u) => ({ u, xp: totalXp(db, u.id, from), st: computeStreak(db, u.id).current }))
     .filter((r) => r.xp > 0 || r.u.id === me.id)
     .toSorted((a, b) => b.xp - a.xp);
 
+  const league = computeWeeklyLeague(db, me.id, now);
   const pos = rows.findIndex((r) => r.u.id === me.id);
   const myXp = totalXp(db, me.id);
   const lv = computeLevel(myXp);
@@ -81,7 +85,7 @@ export function RankingPage(): ReactElement {
           <p>O XP valoriza constância, colaboração e participação, não só horas de estudo.</p>
         </div>
         <div className="tabs" role="tablist">
-          {([["week", "Semanal"], ["month", "Mensal"], ["all", "Geral"]] as const).map(([v, lbl]) => (
+          {([["league", "Liga semanal"], ["week", "Semanal"], ["month", "Mensal"], ["all", "Geral"]] as const).map(([v, lbl]) => (
             <button
               key={v}
               type="button"
@@ -99,8 +103,60 @@ export function RankingPage(): ReactElement {
 
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", alignItems: "start" }}>
         <div className="stack lg" style={{ minWidth: 0 }}>
-          <section className="card">
-            <div className="podium">
+          {tab === "league" ? (
+            <section className="card">
+              <div className="card-h">
+                <div>
+                  <h2><Icon name="trophy" /> {league.name}</h2>
+                  <p className="small muted">
+                    Níveis {league.minLevel}{league.maxLevel === null ? "+" : ` a ${String(league.maxLevel)}`} · ordenado pela evolução semanal de XP
+                  </p>
+                </div>
+                <span className="pill">
+                  {league.rows.length} {plural(league.rows.length, "estudante", "estudantes")}
+                </span>
+              </div>
+              <div className="stack" style={{ gap: 6 }}>
+                {league.rows.map((r, idx) => {
+                  const rowCls = [
+                    "rank-row",
+                    r.user.id === me.id ? "me" : "",
+                    r.zone === "promote" ? "promote" : r.zone === "relegate" ? "relegate" : "",
+                  ]
+                    .filter((c) => c !== "")
+                    .join(" ");
+                  return (
+                    <div key={r.user.id} className={rowCls}>
+                      <span className="pos num">{idx + 1}</span>
+                      <UserAvatar user={r.user} size="sm" />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="row wrap" style={{ gap: 6 }}>
+                          <a href={profileHref(r.user)}><b>{r.user.name}</b></a>
+                          <DemoTag demo={r.user.demo} />
+                          {r.zone === "promote" ? (
+                            <span className="pill ok">Promoção</span>
+                          ) : r.zone === "relegate" ? (
+                            <span className="pill bad">Rebaixamento</span>
+                          ) : null}
+                        </div>
+                        <div className="tiny muted">
+                          Nível {r.level} · {fmtNum(r.weeklyXp)} XP esta semana · {r.streak} {plural(r.streak, "dia", "dias")}
+                        </div>
+                      </div>
+                      <b className="num" style={{ color: r.evolution >= 0 ? "var(--ok)" : "var(--bad)" }}>
+                        {r.evolution >= 0 ? "+" : ""}{fmtNum(r.evolution)} XP
+                      </b>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="tiny muted" style={{ marginTop: 12 }}>
+                A evolução compara o XP desta semana com o da semana passada. Quem evolui mais sobe de liga; os últimos colocados (exceto na Bronze) entram na zona de rebaixamento.
+              </p>
+            </section>
+          ) : (
+            <section className="card">
+              <div className="podium">
               {podiumOrder.map((i) => {
                 const r = podium[i];
                 if (r === undefined) {
@@ -135,7 +191,8 @@ export function RankingPage(): ReactElement {
                 Parte dos estudantes e pontuações são fictícios, para demonstração.
               </p>
             ) : null}
-          </section>
+            </section>
+          )}
 
           <section className="card">
             <div className="card-h">
@@ -215,7 +272,11 @@ export function RankingPage(): ReactElement {
             >
               <i style={{ width: `${String(lv.pct)}%` }} />
             </div>
-            {pos >= 0 ? (
+            {tab === "league" && league.myRank >= 0 ? (
+              <p className="small muted" style={{ marginTop: 10 }}>
+                Você está em {league.myRank + 1}º lugar na {league.name}.
+              </p>
+            ) : pos >= 0 ? (
               <p className="small muted" style={{ marginTop: 10 }}>
                 Você está em {pos + 1}º lugar no ranking{" "}
                 {tab === "week" ? "semanal" : tab === "month" ? "mensal" : "geral"}.
