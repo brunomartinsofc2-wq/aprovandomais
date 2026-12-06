@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import type {
   AchievementContext,
   AchievementDef,
@@ -357,6 +359,47 @@ export function lsSetJson(key: string, value: StorableValue): boolean {
 export function lsDel(key: string): void {
   try {
     window.localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readAuthId(): string | null {
+  const authIdSchema = z.string().min(1);
+  const saved = authIdSchema.safeParse(lsGetJson<unknown>(AUTH_KEY, null));
+  if (saved.success) {
+    return saved.data;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(AUTH_KEY);
+    if (raw === null) {
+      return null;
+    }
+    const parse: (text: string) => string = JSON.parse;
+    const temporary = authIdSchema.safeParse(parse(raw));
+    return temporary.success ? temporary.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeAuthId(userId: string, remember: boolean): boolean {
+  clearAuthId();
+  if (remember) {
+    return lsSetJson(AUTH_KEY, userId);
+  }
+  try {
+    window.sessionStorage.setItem(AUTH_KEY, JSON.stringify(userId));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearAuthId(): void {
+  lsDel(AUTH_KEY);
+  try {
+    window.sessionStorage.removeItem(AUTH_KEY);
   } catch {
     // ignore storage errors
   }

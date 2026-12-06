@@ -11,6 +11,7 @@ import {
   validatePassword,
   validateUsername,
 } from "../core";
+import { AuthArtwork } from "../components/AuthArtwork";
 import { AprovaLogo, Icon } from "../icons";
 import { seedUserDemo } from "../seed";
 import { useAprova } from "../store";
@@ -18,32 +19,43 @@ import { useAprova } from "../store";
 const lockState = { tries: 0, until: 0 };
 
 const HIGHLIGHTS: ReadonlyArray<readonly [string, string]> = [
-  ["timer", "Cronômetro, Pomodoro e sons de concentração"],
-  ["bar", "Painel com horas, metas e evolução por matéria"],
-  ["users", "Comunidade para compartilhar a jornada e tirar dúvidas"],
-  ["trophy", "XP e conquistas que valorizam constância e colaboração"],
+  ["bar", "Acompanhe seu progresso"],
+  ["target", "Estude com foco e produtividade"],
+  ["trophy", "Registre dúvidas e monte sua biblioteca"],
+  ["book", "Conquiste medalhas e acumule XP"],
 ];
 
 function AuthFrame({ children }: { children: ReactNode }): ReactElement {
+  const { dark, toggleTheme } = useAprova();
+
   return (
     <div className="auth">
+      <AuthArtwork />
+      <button
+        className="auth-theme"
+        type="button"
+        aria-label={dark ? "Mudar para tema claro" : "Mudar para tema escuro"}
+        title={dark ? "Mudar para tema claro" : "Mudar para tema escuro"}
+        onClick={toggleTheme}
+      >
+        <span className={dark ? "" : "is-active"}><Icon name="sun" /></span>
+        <span className={dark ? "is-active" : ""}><Icon name="moon" /></span>
+      </button>
       <section className="auth-art">
-        <a className="brand" href="#entrar">
-          <AprovaLogo size={44} />
+        <a className="brand" href="#entrar" aria-label="Aprova, página de entrada">
+          <AprovaLogo size={48} />
           <span>Aprova</span>
         </a>
-        <div>
-          <h1 style={{ color: "#fff", fontSize: "clamp(1.8rem, 1.2rem + 2vw, 2.6rem)", marginBottom: 12 }}>
-            Organize seus estudos. Evolua com quem busca o mesmo objetivo.
-          </h1>
-          <p style={{ opacity: 0.85, maxWidth: "44ch" }}>
-            O caminho até o ENEM fica mais leve com metas claras, registro de cada sessão e uma comunidade que ajuda.
+        <div className="auth-copy">
+          <h1>Estude melhor.<span>Conquiste mais.</span></h1>
+          <p>
+            Sua jornada rumo ao ENEM começa aqui. Organize seus estudos, acompanhe sua evolução e mantenha o foco até o dia da prova.
           </p>
         </div>
         <ul>
           {HIGHLIGHTS.map(([ic, text]) => (
             <li key={ic}>
-              <Icon name={ic} />
+              <span className="auth-feature-icon"><Icon name={ic} /></span>
               <span>{text}</span>
             </li>
           ))}
@@ -64,6 +76,8 @@ export function LoginPage(): ReactElement {
   const { db, loginUser, toast } = useAprova();
   const [id, setId] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -83,7 +97,7 @@ export function LoginPage(): ReactElement {
       if (hashed === user.pw) {
         lockState.tries = 0;
         setBusy(false);
-        loginUser(user.id);
+        loginUser(user.id, remember);
         return;
       }
     }
@@ -99,53 +113,89 @@ export function LoginPage(): ReactElement {
   return (
     <AuthFrame>
       <form
+        className="login-card"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
           void doLogin(id, password);
         }}
       >
-        <h1>Entrar</h1>
-        <p className="muted">Bem-vindo de volta! Continue sua jornada.</p>
-        <div className="field">
+        <header className="auth-card-head">
+          <h1>Bem-vindo de volta</h1>
+          <p>Faça login para continuar sua jornada</p>
+        </header>
+        <div className="field auth-field">
           <label htmlFor="f-id">E-mail ou usuário</label>
-          <input
-            className="input"
-            id="f-id"
-            name="id"
-            autoComplete="username"
-            required
-            value={id}
-            onChange={(e) => {
-              setId(e.target.value);
-            }}
-          />
+          <div className="auth-input-wrap">
+            <Icon name="mail" />
+            <input
+              className="input"
+              id="f-id"
+              name="id"
+              autoComplete="username"
+              placeholder="seu@email.com ou usuário"
+              maxLength={254}
+              required
+              value={id}
+              onChange={(e) => {
+                setId(e.target.value);
+              }}
+            />
+          </div>
         </div>
-        <div className="field">
+        <div className="field auth-field">
           <label htmlFor="f-password">Senha</label>
-          <input
-            className="input"
-            id="f-password"
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-            }}
-          />
+          <div className="auth-input-wrap">
+            <Icon name="lock" />
+            <input
+              className="input"
+              id="f-password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder="Sua senha"
+              maxLength={128}
+              required
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+              }}
+            />
+            <button
+              className="auth-password-toggle"
+              type="button"
+              aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+              aria-pressed={showPassword}
+              onClick={() => {
+                setShowPassword((current) => !current);
+              }}
+            >
+              <Icon name={showPassword ? "eyeOff" : "eye"} />
+            </button>
+          </div>
+        </div>
+        <div className="auth-login-options">
+          <label className="auth-remember">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => {
+                setRemember(e.target.checked);
+              }}
+            />
+            <span className="auth-check" aria-hidden="true"><Icon name="check" /></span>
+            <span>Lembrar de mim</span>
+          </label>
+          <a className="link" href="#recuperar">Esqueceu sua senha?</a>
         </div>
         {error === "" ? null : (
-          <div className="err" role="alert" style={{ color: "var(--bad)", fontWeight: 600 }}>
-            {error}
-          </div>
+          <div className="err auth-login-error" role="alert">{error}</div>
         )}
-        <button className="btn lg" type="submit" disabled={busy}>
-          Entrar
+        <button className="btn lg auth-submit" type="submit" disabled={busy}>
+          {busy ? "Entrando..." : "Entrar"}
         </button>
         <button
-          className="btn soft"
+          className="btn auth-demo"
           type="button"
           disabled={busy}
           onClick={() => {
@@ -156,16 +206,11 @@ export function LoginPage(): ReactElement {
         >
           <Icon name="zap" /> Entrar com a conta de demonstração
         </button>
-        <div className="row between small">
-          <a className="link" href="#recuperar">
-            Esqueci minha senha
-          </a>
-          <a className="link" href="#cadastro">
-            Criar conta
-          </a>
-        </div>
-        <div className="small muted">
-          Conta de demonstração: <b>demo@aprova.app</b> · senha <b>aprova123</b> (dados fictícios).
+        <p className="auth-signup-prompt">
+          Não tem uma conta? <a className="link" href="#cadastro">Cadastre-se</a>
+        </p>
+        <div className="auth-demo-note">
+          Demonstração: <b>demo@aprova.app</b> · senha <b>aprova123</b>
         </div>
         {PROTO_NOTE}
       </form>

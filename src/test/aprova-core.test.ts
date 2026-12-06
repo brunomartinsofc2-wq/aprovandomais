@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AUTH_KEY,
   canSeeProfile,
   canSeeRecord,
+  clearAuthId,
   computeLevel,
   createUserBase,
   emptyDb,
   onRecordSaved,
+  readAuthId,
   toggleFollowEdge,
+  writeAuthId,
   totalXp,
   validateEmail,
   validatePassword,
@@ -105,5 +109,26 @@ describe("APROVA core business rules", () => {
     expect(seeded.users.some((u) => u.email === "demo@aprova.app")).toBe(true);
     expect(seeded.materials.length).toBe(13);
     expect(seeded.questions.length).toBe(8);
+  });
+});
+
+describe("APROVA auth session preferences", () => {
+  it("stores a remembered login in persistent browser storage", () => {
+    clearAuthId();
+    expect(writeAuthId("user_remembered", true)).toBe(true);
+    expect(window.localStorage.getItem(AUTH_KEY)).toBe('"user_remembered"');
+    expect(window.sessionStorage.getItem(AUTH_KEY)).toBeNull();
+    expect(readAuthId()).toBe("user_remembered");
+    clearAuthId();
+  });
+
+  it("keeps a non-remembered login only for the browser tab session", () => {
+    clearAuthId();
+    expect(writeAuthId("user_temporary", false)).toBe(true);
+    expect(window.localStorage.getItem(AUTH_KEY)).toBeNull();
+    expect(window.sessionStorage.getItem(AUTH_KEY)).toBe('"user_temporary"');
+    expect(readAuthId()).toBe("user_temporary");
+    clearAuthId();
+    expect(readAuthId()).toBeNull();
   });
 });

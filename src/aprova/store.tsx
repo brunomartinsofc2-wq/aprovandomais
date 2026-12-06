@@ -3,16 +3,17 @@ import type { ReactElement, ReactNode } from "react";
 
 import { audioEngine } from "./audio";
 import {
-  AUTH_KEY,
   DB_KEY,
   THEME_KEY,
   applyDomTheme,
+  clearAuthId,
   emptyDb,
   getUser,
   isDomDark,
-  lsDel,
   lsGetJson,
   lsSetJson,
+  readAuthId,
+  writeAuthId,
 } from "./core";
 import { createSeedDb } from "./seed";
 import type { AprovaDb, ParsedRoute, RouteName, ThemeMode, User } from "./types";
@@ -47,7 +48,7 @@ interface AprovaContextValue {
   toasts: ReadonlyArray<ToastItem>;
   modal: ModalSpec | null;
   mutate: (fn: (db: AprovaDb) => void) => boolean;
-  loginUser: (userId: string) => void;
+  loginUser: (userId: string, remember?: boolean) => void;
   logout: () => void;
   navigate: (hash: string) => void;
   setQuery: (q: string) => void;
@@ -203,7 +204,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
       if (!active) {
         return;
       }
-      const savedAuth = lsGetJson<string | null>(AUTH_KEY, null);
+      const savedAuth = readAuthId();
       const savedTheme = lsGetJson<ThemeMode>(THEME_KEY, "system");
       const currentUser = getUser(loaded, savedAuth);
       applyDomTheme(currentUser === undefined ? savedTheme : currentUser.settings.theme);
@@ -281,8 +282,8 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   }, []);
 
   const loginUser = useCallback(
-    (userId: string) => {
-      lsSetJson(AUTH_KEY, userId);
+    (userId: string, remember = true) => {
+      writeAuthId(userId, remember);
       setAuthId(userId);
       const u = getUser(db, userId);
       if (u !== undefined) {
@@ -297,7 +298,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const logout = useCallback(() => {
     audioEngine.stopAll();
-    lsDel(AUTH_KEY);
+    clearAuthId();
     setAuthId(null);
     document.body.classList.remove("focus-mode");
     window.location.hash = "#entrar";
@@ -319,7 +320,9 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
     (mode: ThemeMode) => {
       applyDomTheme(mode);
       setDark(isDomDark());
-      if (me !== undefined) {
+      if (me === undefined) {
+        lsSetJson(THEME_KEY, mode);
+      } else {
         me.settings.theme = mode;
         persistDb(db);
         setVersion((v) => v + 1);
