@@ -12,7 +12,7 @@ import {
   validateUsername,
 } from "../core";
 import { AuthArtwork } from "../components/AuthArtwork";
-import { AprovaLogo, Icon } from "../icons";
+import { Icon } from "../icons";
 import { seedUserDemo } from "../seed";
 import { useAprova } from "../store";
 
@@ -22,7 +22,7 @@ const HIGHLIGHTS: ReadonlyArray<readonly [string, string]> = [
   ["bar", "Acompanhe seu progresso"],
   ["target", "Estude com foco e produtividade"],
   ["trophy", "Registre dúvidas e monte sua biblioteca"],
-  ["book", "Conquiste medalhas e acumule XP"],
+  ["gradCap", "Conquiste medalhas e acumule XP"],
 ];
 
 function AuthFrame({ children }: { children: ReactNode }): ReactElement {
@@ -43,7 +43,16 @@ function AuthFrame({ children }: { children: ReactNode }): ReactElement {
       </button>
       <section className="auth-art">
         <a className="brand" href="#entrar" aria-label="Aprova, página de entrada">
-          <AprovaLogo size={48} />
+          <svg className="auth-brand-check" viewBox="0 0 36 36" aria-hidden="true">
+            <path
+              d="M5 19.5 13.5 28 31 8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="5.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
           <span>Aprova</span>
         </a>
         <div className="auth-copy">
@@ -112,108 +121,109 @@ export function LoginPage(): ReactElement {
 
   return (
     <AuthFrame>
-      <form
-        className="login-card"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          void doLogin(id, password);
-        }}
-      >
-        <header className="auth-card-head">
-          <h1>Bem-vindo de volta</h1>
-          <p>Faça login para continuar sua jornada</p>
-        </header>
-        <div className="field auth-field">
-          <label htmlFor="f-id">E-mail ou usuário</label>
-          <div className="auth-input-wrap">
-            <Icon name="mail" />
-            <input
-              className="input"
-              id="f-id"
-              name="id"
-              autoComplete="username"
-              placeholder="seu@email.com ou usuário"
-              maxLength={254}
-              required
-              value={id}
-              onChange={(e) => {
-                setId(e.target.value);
-              }}
-            />
-          </div>
-        </div>
-        <div className="field auth-field">
-          <label htmlFor="f-password">Senha</label>
-          <div className="auth-input-wrap">
-            <Icon name="lock" />
-            <input
-              className="input"
-              id="f-password"
-              name="password"
-              type={showPassword ? "text" : "password"}
-              autoComplete="current-password"
-              placeholder="Sua senha"
-              maxLength={128}
-              required
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-              }}
-            />
-            <button
-              className="auth-password-toggle"
-              type="button"
-              aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-              aria-pressed={showPassword}
-              onClick={() => {
-                setShowPassword((current) => !current);
-              }}
-            >
-              <Icon name={showPassword ? "eyeOff" : "eye"} />
-            </button>
-          </div>
-        </div>
-        <div className="auth-login-options">
-          <label className="auth-remember">
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(e) => {
-                setRemember(e.target.checked);
-              }}
-            />
-            <span className="auth-check" aria-hidden="true"><Icon name="check" /></span>
-            <span>Lembrar de mim</span>
-          </label>
-          <a className="link" href="#recuperar">Esqueceu sua senha?</a>
-        </div>
-        {error === "" ? null : (
-          <div className="err auth-login-error" role="alert">{error}</div>
-        )}
-        <button className="btn lg auth-submit" type="submit" disabled={busy}>
-          {busy ? "Entrando..." : "Entrar"}
-        </button>
-        <button
-          className="btn auth-demo"
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            void doLogin("demo@aprova.app", "aprova123").catch(() => {
-              toast("Erro ao entrar na conta de demonstração.", "error");
-            });
+      <div className="auth-form-stack">
+        <form
+          className="login-card"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void doLogin(id, password);
           }}
         >
-          <Icon name="zap" /> Entrar com a conta de demonstração
-        </button>
-        <p className="auth-signup-prompt">
-          Não tem uma conta? <a className="link" href="#cadastro">Cadastre-se</a>
-        </p>
-        <div className="auth-demo-note">
-          Demonstração: <b>demo@aprova.app</b> · senha <b>aprova123</b>
+          <header className="auth-card-head">
+            <h1>Bem-vindo de volta</h1>
+            <p>Faça login para continuar sua jornada</p>
+          </header>
+          <div className="field auth-field">
+            <label htmlFor="f-id">E-mail</label>
+            <div className="auth-input-wrap">
+              <Icon name="mail" />
+              <input
+                className="input"
+                id="f-id"
+                name="id"
+                autoComplete="username"
+                placeholder="seu@email.com"
+                maxLength={254}
+                required
+                value={id}
+                onChange={(e) => {
+                  setId(e.target.value);
+                }}
+              />
+            </div>
+          </div>
+          <div className="field auth-field">
+            <label htmlFor="f-password">Senha</label>
+            <div className="auth-input-wrap">
+              <Icon name="lock" />
+              <input
+                className="input"
+                id="f-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="Sua senha"
+                maxLength={128}
+                required
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                }}
+              />
+              <button
+                className="auth-password-toggle"
+                type="button"
+                aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                aria-pressed={showPassword}
+                onClick={() => {
+                  setShowPassword((current) => !current);
+                }}
+              >
+                <Icon name={showPassword ? "eyeOff" : "eye"} />
+              </button>
+            </div>
+          </div>
+          <div className="auth-login-options">
+            <label className="auth-remember">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => {
+                  setRemember(e.target.checked);
+                }}
+              />
+              <span className="auth-check" aria-hidden="true"><Icon name="check" /></span>
+              <span>Lembrar de mim</span>
+            </label>
+            <a className="link" href="#recuperar">Esqueceu sua senha?</a>
+          </div>
+          {error === "" ? null : (
+            <div className="err auth-login-error" role="alert">{error}</div>
+          )}
+          <button className="btn lg auth-submit" type="submit" disabled={busy}>
+            {busy ? "Entrando..." : "Entrar"}
+          </button>
+          <p className="auth-signup-prompt">
+            Não tem uma conta? <a className="link" href="#cadastro">Cadastre-se</a>
+          </p>
+        </form>
+        <div className="auth-demo-bar">
+          <button
+            className="auth-demo-link"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              void doLogin("demo@aprova.app", "aprova123").catch(() => {
+                toast("Erro ao entrar na conta de demonstração.", "error");
+              });
+            }}
+          >
+            <Icon name="zap" /> Entrar na conta demo
+          </button>
+          <span className="auth-demo-creds">demo@aprova.app · aprova123</span>
         </div>
-        {PROTO_NOTE}
-      </form>
+      </div>
     </AuthFrame>
   );
 }

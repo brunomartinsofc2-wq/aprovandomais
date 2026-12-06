@@ -68,6 +68,7 @@ const ICON_PATHS = {
   noise: '<path d="M3 12h2M7 7v10M11 4v16M15 8v8M19 10v4M21 12h0"/>',
   piano: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14M15 5v14M7 5v8M12 5v8M17 5v8" stroke-width="1.4"/>',
   vinyl: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
+  gradCap: '<path d="M12 4L2 9l10 5 10-5-10-5z"/><path d="M6 11.5v4.5c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5"/><path d="M22 9v6"/>',
 } satisfies Record<string, string>;
 
 function getIconPath(name: string): string {
