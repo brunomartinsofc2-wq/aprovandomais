@@ -1,45 +1,42 @@
 # Plano de ação — correções e melhorias do APROVA
 
-Baseado na revisão enviada (12 erros + 20 ideias). Classificação inicial, a ser ajustada pelas respostas do questionário.
+Escopo definido pelo questionário: alunos reais (só adultos), dados continuam no navegador nesta rodada (nuvem depois), parte social essencial com moderação, opcionais escolhidos: ligas semanais e alertas do Pomodoro.
 
-## Etapa 1 — Necessário (corrigir já, sem mudar a estrutura do app)
-1. Perfil privado: esconder nome/bio em "Quem seguir" e na busca; bloquear listas de seguidores.
-2. "Só seguidores": seguir vira pedido que o dono aprova ou recusa.
-3. Cronômetro: pausar ao sair da conta e ao detectar suspensão (mais de ~2 min sem sinal).
-4. Tempo do registro limitado ao tempo medido (pequena margem); estudo manual marcado como tal e com XP reduzido.
-5. Curtir/descurtir não gera notificação repetida.
-6. Proteção de dados: não sobrescrever dados corrompidos sem aviso (guardar cópia e avisar); curtir, comentar e seguir desfazem na tela se a gravação falhar.
-7. Busca no celular: botão de lupa no topo abrindo a pesquisa.
-8. Excluir conta: limpar respostas, curtidas e salvamentos órfãos; dúvida volta a "aberta" se a solução sumir.
+## Obrigatório nesta rodada
+
+### Privacidade e social
+1. Perfil privado não aparece em "Quem seguir" nem na busca; listas de seguidores bloqueadas.
+2. Perfil "só seguidores": seguir vira pedido que o dono aprova ou recusa (com notificação).
+3. Moderação: denunciar publicação, comentário, dúvida ou perfil; bloquear (some dos dois lados e impede seguir/comentar); silenciar (some do seu feed).
+4. Registros novos privados por padrão.
+5. Curtir/descurtir não repete notificação.
+
+### Tempo, XP e ranking
+6. Cronômetro pausa ao sair da conta e ao detectar suspensão (mais de ~2 min sem sinal).
+7. Minutos do registro limitados ao tempo medido (+ margem pequena); registro manual marcado como tal e com XP reduzido.
+8. Antifraude: limite diário de XP por tipo de ação; XP removido ao excluir registro.
 9. Sessão que cruza a meia-noite dividida entre os dois dias.
-10. Telas enganosas: botão "Voltar" real, rótulo correto em "Total estudado", destaque visual de meta cumprida, "Compartilhar" sem inflar contador.
-11. Acessibilidade básica: contraste do texto pequeno, foco preso no modal, anúncio de troca de página, gráficos usáveis por teclado, revisão do tema escuro.
 
-## Etapa 2 — Necessário se o app for para alunos reais (depende do questionário)
-- Contas e dados na nuvem (Lovable Cloud): login real, e-mail verificado, recuperação de senha por e-mail, regras de privacidade checadas no servidor, fotos em armazenamento de arquivos.
-- Menores de idade/LGPD: idade no cadastro, consentimento do responsável, registros novos privados por padrão, página de política de privacidade.
-- Moderação: denunciar, bloquear, silenciar.
-- Antifraude do ranking: limite diário de XP por ação, XP removido ao excluir registro.
+### Dados e telas
+10. Dados corrompidos: guardar cópia e avisar, sem sobrescrever em silêncio; ações desfeitas na tela se a gravação falhar.
+11. Excluir conta limpa respostas, curtidas e salvamentos órfãos; dúvida volta a "aberta" se a solução sumir.
+12. Busca no celular (lupa no topo).
+13. Correções de tela: "Voltar" real, rótulo certo em "Total estudado", destaque de meta cumprida, "Compartilhar" sem inflar contador.
+14. Página de política de privacidade e termos (exigida no cadastro), com confirmação de 18+.
+15. Acessibilidade: contraste do texto pequeno, foco preso no modal, anúncio de troca de página, gráficos por teclado, revisão do tema escuro.
 
-## Etapa 3 — Opcional (melhorias de produto)
-- Onboarding guiado para novos alunos.
-- Ligas semanais no ranking.
-- Insights no painel e seletor de período global.
-- Alertas de fim de ciclo do Pomodoro (notificação do navegador).
-- App instalável com cronômetro offline.
-- Feed paginado e notificações agrupadas.
-- Fórmulas (LaTeX) e imagens nas respostas; PDF na biblioteca.
-- Conteúdo ENEM: simulados com nota estimada, caderno de erros, revisão espaçada, redação.
-- Identidade visual própria e comemorações de conquista.
+## Opcionais escolhidos
+16. Ligas semanais: grupos por nível, ranking pela evolução da semana, promoção/rebaixamento.
+17. Alertas do Pomodoro: notificação do navegador e título piscando na troca de fase (com permissão do usuário).
 
-## Questionário (respostas definem o escopo final)
-1. O app será usado por alunos reais ou continua como demonstração?
-2. Quer contas e dados na nuvem (acesso em vários aparelhos)?
-3. O público inclui menores de 18 anos?
-4. A parte social (feed, seguir, comentar) é essencial?
-5. Quais melhorias opcionais entram nesta rodada?
+## Próxima etapa (fora desta rodada)
+- Contas e dados na nuvem, recuperação de senha por e-mail, fotos em armazenamento de arquivos, regras checadas no servidor. Até lá, a recuperação de senha segue em modo demonstração, que é a maior brecha restante.
+
+## Fora do escopo por enquanto
+Onboarding, insights, app offline, simulados/conteúdo ENEM, LaTeX/PDF, feed paginado, notificações agrupadas, nova identidade visual.
 
 ## Detalhes técnicos
-- Etapa 1 altera apenas `src/aprova/core.ts`, `store.tsx`, páginas em `src/aprova/pages/` e `aprova.css`; cada regra nova ganha teste em `src/test/aprova-core.test.ts`.
-- Etapa 2 com nuvem: ativar Lovable Cloud, criar tabelas (perfis, registros, seguidores com status de pedido, dúvidas, materiais, notificações, XP) com regras de acesso por linha, migrar o login para contas reais e mover fotos para armazenamento de arquivos. Os dados de demonstração viram dados iniciais.
-- Itens 5 e 18 da revisão (gravação eficiente, PBKDF2) deixam de existir com a nuvem; sem nuvem, aumentar iterações para 600 mil.
+- Alterações em `src/aprova/core.ts`, `store.tsx`, `types.ts` (novos: pedidos de seguir, bloqueios, silenciados, denúncias, liga), páginas em `src/aprova/pages/` e `aprova.css`.
+- Senha: PBKDF2 sobe para 600 mil iterações, com migração no próximo login.
+- Cada regra nova (privacidade, pedidos, bloqueio, limites de XP, divisão à meia-noite, limite de minutos, ligas) ganha teste em `src/test/aprova-core.test.ts`.
+- Verificação final no navegador: perfis privados, bloqueio, cronômetro, ranking de ligas e celular.
