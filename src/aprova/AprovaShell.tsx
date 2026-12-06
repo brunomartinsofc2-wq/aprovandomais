@@ -1,0 +1,487 @@
+import { useEffect, useState } from "react";
+import type { ReactElement } from "react";
+
+import { audioEngine } from "./audio";
+import { DemoTag, ModalHost, ToastHost } from "./components/UiPrimitives";
+import { computeLevel, fmtAgo, fmtClock, fmtNum, getUser, totalXp } from "./core";
+import { AprovaLogo, Icon, UserAvatar } from "./icons";
+import { LoginPage, RecoverPage, SignupPage } from "./pages/AuthPages";
+import { HomePage } from "./pages/HomePage";
+import { LibraryPage } from "./pages/LibraryPage";
+import { QaDetailPage, QaListPage } from "./pages/QaPages";
+import { RankingPage } from "./pages/RankingPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { CommunityPage, PostDetailPage, ProfilePage, SearchPage } from "./pages/SocialPages";
+import { StudyPage, getTimerSnapshot, tickTimer } from "./pages/StudyPage";
+import { AprovaProvider, useAprova } from "./store";
+import type { RouteName } from "./types";
+
+const NAV_ITEMS: ReadonlyArray<readonly [RouteName, string, string]> = [
+  ["inicio", "Início", "home"],
+  ["estudar", "Estudar", "timer"],
+  ["comunidade", "Comunidade", "users"],
+  ["duvidas", "Dúvidas", "help"],
+  ["biblioteca", "Biblioteca", "book"],
+  ["ranking", "Ranking", "trophy"],
+  ["perfil", "Meu perfil", "user"],
+];
+
+const AUTH_ROUTES: ReadonlySet<RouteName> = new Set(["entrar", "cadastro", "recuperar"]);
+
+function navKeyFor(name: RouteName): RouteName | null {
+  if (name === "post") {
+    return "comunidade";
+  }
+  if (name === "duvida") {
+    return "duvidas";
+  }
+  if (name === "busca") {
+    return null;
+  }
+  return name;
+}
+
+function AprovaInner(): ReactElement {
+  const {
+    ready,
+    db,
+    me,
+    route,
+    query,
+    dark,
+    mutate,
+    navigate,
+    setQuery,
+    toggleTheme,
+    logout,
+    toast,
+  } = useAprova();
+  const [searchText, setSearchText] = useState(query);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [timerPillText, setTimerPillText] = useState("");
+
+  useEffect(() => {
+    setSearchText(query);
+  }, [query]);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    if (me === undefined && (route.name === null || !AUTH_ROUTES.has(route.name))) {
+      window.location.replace("#entrar");
+      return;
+    }
+    if (me !== undefined && (route.name === null || AUTH_ROUTES.has(route.name))) {
+      window.location.replace("#inicio");
+    }
+  }, [ready, me, route.name]);
+
+  useEffect(() => {
+    if (me === undefined) {
+      setTimerPillText("");
+      return () => {
+        // noop
+      };
+    }
+    const id = setInterval(() => {
+      tickTimer(me.id, (msg) => {
+        audioEngine.chime();
+        toast(msg);
+      });
+      const snap = getTimerSnapshot(me.id);
+      if (snap !== null && !snap.paused) {
+        document.title = `${fmtClock(snap.shown)} · Aprova`;
+      } else {
+        document.title = "APROVA";
+      }
+      if (snap === null || route.name === "estudar") {
+        setTimerPillText("");
+      } else {
+        setTimerPillText(
+          `${snap.phase === "focus" ? "Foco" : "Pausa"} · ${fmtClock(snap.shown)}${snap.paused ? " (pausado)" : ""}`,
+        );
+      }
+    }, 500);
+    return () => {
+      clearInterval(id);
+    };
+  }, [me, route.name, toast]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent): void => {
+      const inMenu = e.composedPath().some((node) => {
+        if (!("className" in node)) {
+          return false;
+        }
+        return String(node.className).includes("menu-wrap");
+      });
+      if (!inMenu) {
+        setBellOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("click", onDocClick);
+    return () => {
+      document.removeEventListener("click", onDocClick);
+    };
+  }, []);
+
+  if (!ready) {
+    return (
+      <div
+        style={{
+          display: "grid",
+          placeItems: "center",
+          minHeight: "60vh",
+          color: "#1B33D1",
+          fontWeight: 700,
+          fontFamily: "system-ui",
+        }}
+      >
+        Carregando o APROVA…
+      </div>
+    );
+  }
+
+  if (me === undefined) {
+    const authPage = route.name === "cadastro" ? (
+      <SignupPage />
+    ) : route.name === "recuperar" ? (
+      <RecoverPage />
+    ) : (
+      <LoginPage />
+    );
+    return (
+      <>
+        {authPage}
+        <ModalHost />
+        <ToastHost />
+      </>
+    );
+  }
+
+  const activeRoute: RouteName = route.name !== null && !AUTH_ROUTES.has(route.name) ? route.name : "inicio";
+  const navCurrent = navKeyFor(activeRoute);
+  const myXp = totalXp(db, me.id);
+  const lv = computeLevel(myXp);
+  const myNotifs = db.notifs.filter((n) => n.to === me.id).toSorted((a, b) => b.at - a.at).slice(0, 25);
+  const unreadCount = db.notifs.filter((n) => n.to === me.id && !n.read).length;
+
+  const renderView = (): ReactElement => {
+    if (activeRoute === "estudar") {
+      return <StudyPage />;
+    }
+    if (activeRoute === "comunidade") {
+      return <CommunityPage />;
+    }
+    if (activeRoute === "post") {
+      return <PostDetailPage arg={route.arg} />;
+    }
+    if (activeRoute === "duvidas") {
+      return <QaListPage />;
+    }
+    if (activeRoute === "duvida") {
+      return <QaDetailPage arg={route.arg} />;
+    }
+    if (activeRoute === "biblioteca") {
+      return <LibraryPage />;
+    }
+    if (activeRoute === "ranking") {
+      return <RankingPage />;
+    }
+    if (activeRoute === "perfil") {
+      return <ProfilePage arg={route.arg} />;
+    }
+    if (activeRoute === "busca") {
+      return <SearchPage />;
+    }
+    if (activeRoute === "configuracoes") {
+      return <SettingsPage />;
+    }
+    return <HomePage />;
+  };
+
+  return (
+    <div className="app">
+      <aside className="sidebar" aria-label="Navegação principal">
+        <a className="brand" href="#inicio" aria-label="APROVA, início">
+          <AprovaLogo size={38} />
+          <span>Aprova</span>
+        </a>
+        <nav className="nav">
+          {NAV_ITEMS.map(([id, label, ic]) => (
+            <a key={id} href={`#${id}`} aria-current={navCurrent === id ? "page" : undefined}>
+              <Icon name={ic} />
+              <span>{label}</span>
+            </a>
+          ))}
+        </nav>
+        <div className="side-card">
+          <Icon name="trophy" />
+          <b>Continue firme!</b>
+          <span className="small muted">
+            Nível {lv.level} · {lv.name}.
+            <br />
+            Faltam {fmtNum(lv.toNext)} XP para o próximo.
+          </span>
+          <a className="btn sm" href="#ranking">
+            Ver conquistas <Icon name="arrow" />
+          </a>
+        </div>
+        <nav className="nav">
+          <a href="#configuracoes" aria-current={navCurrent === "configuracoes" ? "page" : undefined}>
+            <Icon name="sliders" />
+            <span className="small">Configurações</span>
+          </a>
+        </nav>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <form
+            className="search"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setQuery(searchText.trim());
+              navigate("#busca");
+            }}
+          >
+            <label className="sr" htmlFor="gsearch">Pesquisar estudantes e conteúdos</label>
+            <Icon name="search" />
+            <input
+              id="gsearch"
+              type="search"
+              placeholder="Pesquisar estudantes e conteúdos"
+              autoComplete="off"
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+              }}
+            />
+          </form>
+          <div className="top-actions">
+            {timerPillText === "" ? null : (
+              <a className="btn soft sm" href="#estudar">
+                <Icon name="timer" /> {timerPillText}
+              </a>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Alternar tema claro e escuro"
+              onClick={toggleTheme}
+            >
+              <Icon name={dark ? "sun" : "moon"} />
+            </button>
+            <div className="menu-wrap">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Notificações"
+                aria-haspopup="true"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  setBellOpen((v) => !v);
+                }}
+              >
+                <Icon name="bell" />
+                {unreadCount > 0 ? (
+                  <span className="dot">{unreadCount > 9 ? "9+" : unreadCount}</span>
+                ) : null}
+              </button>
+              {bellOpen ? (
+                <div className="pop">
+                  <div className="row between" style={{ padding: "8px 12px" }}>
+                    <h3>Notificações</h3>
+                    <button
+                      type="button"
+                      className="link small"
+                      onClick={() => {
+                        mutate((draft) => {
+                          for (const n of draft.notifs) {
+                            if (n.to === me.id) {
+                              n.read = true;
+                            }
+                          }
+                        });
+                        setBellOpen(false);
+                      }}
+                    >
+                      Marcar como lidas
+                    </button>
+                  </div>
+                  {myNotifs.length > 0 ? (
+                    myNotifs.map((n) => (
+                      <a
+                        key={n.id}
+                        href={n.link === "" ? "#inicio" : n.link}
+                        className={n.read ? "" : "unread"}
+                        onClick={() => {
+                          mutate((draft) => {
+                            const target = draft.notifs.find((x) => x.id === n.id);
+                            if (target !== undefined) {
+                              target.read = true;
+                            }
+                          });
+                          setBellOpen(false);
+                        }}
+                      >
+                        {n.from === null ? (
+                          <div className="avatar sm" style={{ background: "var(--primary)" }}>
+                            <Icon name="zap" />
+                          </div>
+                        ) : (
+                          <UserAvatar user={getUser(db, n.from)} size="sm" />
+                        )}
+                        <div className="grow small">
+                          {n.text} <DemoTag demo={n.demo} />
+                          <div className="tiny muted">{fmtAgo(n.at)}</div>
+                        </div>
+                      </a>
+                    ))
+                  ) : (
+                    <div className="empty small">Nada por aqui ainda.</div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            <div className="menu-wrap">
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ padding: 0, border: 0 }}
+                aria-label="Menu da conta"
+                onClick={() => {
+                  setBellOpen(false);
+                  setUserMenuOpen((v) => !v);
+                }}
+              >
+                <UserAvatar user={me} />
+              </button>
+              {userMenuOpen ? (
+                <div className="pop" style={{ width: 220 }}>
+                  <a
+                    href="#perfil"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="user" /> Meu perfil
+                  </a>
+                  <a
+                    href="#configuracoes"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="sliders" /> Configurações
+                  </a>
+                  <button
+                    type="button"
+                    className="item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      logout();
+                    }}
+                  >
+                    <Icon name="logout" /> Sair
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </header>
+        <div className="view" key={`${activeRoute}-${route.arg}`}>
+          {renderView()}
+        </div>
+      </main>
+
+      <nav className="bottomnav" aria-label="Navegação principal">
+        <a href="#inicio" aria-current={navCurrent === "inicio" ? "page" : undefined}>
+          <Icon name="home" /><span>Início</span>
+        </a>
+        <a href="#comunidade" aria-current={navCurrent === "comunidade" ? "page" : undefined}>
+          <Icon name="users" /><span>Comunidade</span>
+        </a>
+        <a href="#estudar" className="mid" aria-current={navCurrent === "estudar" ? "page" : undefined}>
+          <span className="c"><Icon name="timer" /></span><span>Estudar</span>
+        </a>
+        <a href="#duvidas" aria-current={navCurrent === "duvidas" ? "page" : undefined}>
+          <Icon name="help" /><span>Dúvidas</span>
+        </a>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setSheetOpen(true);
+          }}
+        >
+          <Icon name="menu" /><span>Mais</span>
+        </button>
+      </nav>
+
+      {sheetOpen ? (
+        <div
+          className="sheet-bg"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setSheetOpen(false);
+            }
+          }}
+        >
+          <div className="sheet" role="dialog" aria-label="Mais opções">
+            {([
+              ["biblioteca", "Biblioteca", "book"],
+              ["ranking", "Ranking", "trophy"],
+              ["perfil", "Meu perfil", "user"],
+              ["configuracoes", "Configurações", "sliders"],
+            ] as const).map(([id, lbl, ic]) => (
+              <a
+                key={id}
+                href={`#${id}`}
+                onClick={() => {
+                  setSheetOpen(false);
+                }}
+              >
+                <Icon name={ic} /> {lbl}
+              </a>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                toggleTheme();
+                setSheetOpen(false);
+              }}
+            >
+              <Icon name="moon" /> Alternar tema
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSheetOpen(false);
+                logout();
+              }}
+            >
+              <Icon name="logout" /> Sair
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <ModalHost />
+      <ToastHost />
+    </div>
+  );
+}
+
+export function AprovaApp(): ReactElement {
+  return (
+    <AprovaProvider>
+      <AprovaInner />
+    </AprovaProvider>
+  );
+}

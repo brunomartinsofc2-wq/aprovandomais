@@ -1,0 +1,104 @@
+{
+  "source": "code-archive",
+  "artifact": "APROVA-redesign-visualizacao.zip",
+  "capabilities": [
+    {
+      "capability": "code",
+      "source": "Vanilla HTML/CSS/JS SPA (18 files, 12 views, custom SVG charts, Web Audio synthesizer, Órbita do conhecimento CSS)",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "schema",
+      "source": "Browser localStorage store (aprova.db.v1: users, records, follows, questions, materials, recs, notifs, xp, claims)",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "records",
+      "source": "Bundled deterministic demo dataset in js/seed.js",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "auth_identities",
+      "source": "Browser-local demo authentication (demo@aprova.app / aprova123, PBKDF2 SHA-256 in localStorage)",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "authorization",
+      "source": "Profile visibility (public, followers, private) and record visibility (public, private) checks",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "uploaded_files",
+      "source": "Client-side image resize to JPEG data URLs and generated SVG notebook illustrations",
+      "outcome": "migrate",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "external_providers",
+      "source": "Google Fonts (Bricolage Grotesque, Plus Jakarta Sans)",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "public_endpoints",
+      "source": "None detected",
+      "outcome": "not_applicable",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "callbacks",
+      "source": "None detected",
+      "outcome": "not_applicable",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "webhooks",
+      "source": "None detected",
+      "outcome": "not_applicable",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "schedules",
+      "source": "None detected",
+      "outcome": "not_applicable",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "secrets",
+      "source": "None detected",
+      "outcome": "not_applicable",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "cutover",
+      "source": "Static client-side prototype",
+      "outcome": "not_applicable",
+      "status": "verified",
+      "next_action": "None"
+    },
+    {
+      "capability": "verification",
+      "source": "Build, strict lint, unit tests, and Playwright end-to-end flow check",
+      "outcome": "verify",
+      "status": "verified",
+      "next_action": "None"
+    }
+  ]
+}
