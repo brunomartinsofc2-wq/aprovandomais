@@ -1,7 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 
+import { supabase } from "@/integrations/supabase/client";
+
 import { audioEngine } from "./audio";
+import { fetchCloudUserProfile, subscribeAuthEvent, syncCloudProfile } from "./cloudAuth";
 import {
   DB_KEY,
   THEME_KEY,
@@ -43,6 +47,7 @@ interface AprovaContextValue {
   ready: boolean;
   db: AprovaDb;
   me: User | undefined;
+  isCloudUser: boolean;
   route: ParsedRoute;
   query: string;
   dark: boolean;
@@ -123,10 +128,36 @@ function readRawDb(): string | null {
   }
 }
 
+function upsertUser(db: AprovaDb, user: User): void {
+  const idx = db.users.findIndex((u) => u.id === user.id);
+  if (idx >= 0) {
+    db.users[idx] = user;
+  } else {
+    db.users.push(user);
+  }
+}
+
+function profileSignature(user: User): string {
+  return JSON.stringify({
+    name: user.name,
+    username: user.username,
+    bio: user.bio,
+    avatar: user.avatar,
+    favorites: user.favorites,
+    goals: user.goals,
+    enemDate: user.enemDate,
+    enemName: user.enemName,
+    privacy: user.privacy,
+    settings: user.settings,
+  });
+}
+
 export function AprovaProvider({ children }: { children: ReactNode }): ReactElement {
+  const queryClient = useQueryClient();
   const [ready, setReady] = useState(false);
   const [db, setDb] = useState<AprovaDb>(() => emptyDb());
   const [authId, setAuthId] = useState<string | null>(null);
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null);
   const [route, setRoute] = useState<ParsedRoute>({ name: null, arg: "" });
   const [query, setQueryState] = useState("");
   const [dark, setDark] = useState(false);
@@ -233,13 +264,39 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
       if (!active) {
         return;
       }
-      const savedAuth = readAuthId();
       const savedTheme = lsGetJson<ThemeMode>(THEME_KEY, "system");
-      const currentUser = getUser(loaded, savedAuth);
+      let currentUser: User | undefined;
+      let activeCloudId: string | null = null;
+
+      const { data: authData } = await supabase.auth.getUser();
+      if (!active) {
+        return;
+      }
+      if (authData.user === null) {
+        const savedAuth = readAuthId();
+        const localCandidate = getUser(loaded, savedAuth);
+        if (localCandidate !== undefined) {
+          currentUser = localCandidate;
+        }
+      } else {
+        const existing = getUser(loaded, authData.user.id);
+        const cloudProfile = await fetchCloudUserProfile(authData.user, existing);
+        if (!active) {
+          return;
+        }
+        if (cloudProfile !== null) {
+          upsertUser(loaded, cloudProfile);
+          lsSetJson(DB_KEY, loaded);
+          currentUser = cloudProfile;
+          activeCloudId = cloudProfile.id;
+        }
+      }
+
       applyDomTheme(currentUser === undefined ? savedTheme : currentUser.settings.theme);
       setDark(isDomDark());
       setDb(loaded);
       setAuthId(currentUser?.id ?? null);
+      setCloudUserId(activeCloudId);
       setRoute(parseHashRoute(window.location.hash));
       try {
         setQueryState(window.sessionStorage.getItem("aprova.q") ?? "");
@@ -253,6 +310,49 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    return subscribeAuthEvent((event) => {
+      if (event === "SIGNED_OUT") {
+        setCloudUserId(null);
+        setAuthId((prev) => (prev === cloudUserId ? null : prev));
+        return;
+      }
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") {
+        void (async () => {
+          const { data: authData } = await supabase.auth.getUser();
+          if (authData.user === null) {
+            return;
+          }
+          const existing = getUser(db, authData.user.id);
+          const cloudProfile = await fetchCloudUserProfile(authData.user, existing);
+          if (cloudProfile === null) {
+            return;
+          }
+          setDb((prev) => {
+            const next = structuredClone(prev);
+            upsertUser(next, cloudProfile);
+            lsSetJson(DB_KEY, next);
+            return next;
+          });
+          applyDomTheme(cloudProfile.settings.theme);
+          setDark(isDomDark());
+          setCloudUserId(cloudProfile.id);
+          setAuthId(cloudProfile.id);
+          const parsed = parseHashRoute(window.location.hash);
+          if (
+            parsed.name === null ||
+            parsed.name === "entrar" ||
+            parsed.name === "cadastro" ||
+            parsed.name === "recuperar"
+          ) {
+            window.location.hash = "#inicio";
+            setRoute({ name: "inicio", arg: "" });
+          }
+        })();
+      }
+    });
+  }, [cloudUserId, db]);
 
   useEffect(() => {
     const onHash = (): void => {
@@ -292,6 +392,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const mutate = useCallback(
     (fn: (draft: AprovaDb) => void): boolean => {
+      const prevCloud = cloudUserId === null ? undefined : getUser(db, cloudUserId);
       const next = structuredClone(db);
       fn(next);
       const ok = persistDb(next);
@@ -300,9 +401,23 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
       }
       setDb(next);
       setVersion((v) => v + 1);
+      if (cloudUserId !== null) {
+        const nextCloud = getUser(next, cloudUserId);
+        if (
+          nextCloud !== undefined &&
+          (prevCloud === undefined || profileSignature(prevCloud) !== profileSignature(nextCloud))
+        ) {
+          void (async () => {
+            const res = await syncCloudProfile(nextCloud);
+            if (!res.ok && res.error !== undefined) {
+              toast(res.error, "error");
+            }
+          })();
+        }
+      }
       return true;
     },
-    [db, persistDb],
+    [cloudUserId, db, persistDb, toast],
   );
 
   const navigate = useCallback((hash: string) => {
@@ -334,10 +449,16 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
     audioEngine.stopAll();
     clearAuthId();
     setAuthId(null);
+    setCloudUserId(null);
     document.body.classList.remove("focus-mode");
-    window.location.hash = "#entrar";
+    void (async () => {
+      await queryClient.cancelQueries();
+      queryClient.clear();
+      await supabase.auth.signOut();
+    })();
+    window.location.replace("#entrar");
     setRoute({ name: "entrar", arg: "" });
-  }, []);
+  }, [queryClient]);
 
   const setQuery = useCallback((q: string) => {
     setQueryState(q);
@@ -386,6 +507,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         ready,
         db,
         me,
+        isCloudUser: cloudUserId !== null && me !== undefined && me.id === cloudUserId,
         route,
         query,
         dark,

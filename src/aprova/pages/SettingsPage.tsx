@@ -1,6 +1,9 @@
 import { useState } from "react";
 import type { ReactElement } from "react";
 
+import { supabase } from "@/integrations/supabase/client";
+
+import { syncCloudProfile, translateAuthError } from "../cloudAuth";
 import {
   PBKDF2_ITERATIONS,
   deleteUserAccount,
@@ -37,11 +40,13 @@ interface PasswordErrors {
 
 function DeleteAccountForm({
   user,
+  isCloudUser,
   mutate,
   closeModal,
   logout,
 }: {
   user: NonNullable<ReturnType<typeof useAprova>["me"]>;
+  isCloudUser: boolean;
   mutate: ReturnType<typeof useAprova>["mutate"];
   closeModal: ReturnType<typeof useAprova>["closeModal"];
   logout: ReturnType<typeof useAprova>["logout"];
@@ -55,10 +60,18 @@ function DeleteAccountForm({
       onSubmit={(e) => {
         e.preventDefault();
         void (async () => {
-          const check = await verifyPassword(pw, user);
-          if (!check.ok) {
-            setErr("Senha incorreta.");
-            return;
+          if (isCloudUser) {
+            if (pw.trim().toUpperCase() !== "EXCLUIR") {
+              setErr("Digite EXCLUIR para confirmar.");
+              return;
+            }
+            await supabase.from("profiles").delete().eq("id", user.id);
+          } else {
+            const check = await verifyPassword(pw, user);
+            if (!check.ok) {
+              setErr("Senha incorreta.");
+              return;
+            }
           }
           const id = user.id;
           mutate((draft) => {
@@ -73,12 +86,15 @@ function DeleteAccountForm({
     >
       <div className="note">Esta ação é permanente.</div>
       <div className={err === "" ? "field" : "field bad"}>
-        <label htmlFor="f-del-pw">Confirme sua senha</label>
+        <label htmlFor="f-del-pw">
+          {isCloudUser ? "Digite EXCLUIR para confirmar" : "Confirme sua senha"}
+        </label>
         <input
           className="input"
           id="f-del-pw"
-          type="password"
-          autoComplete="current-password"
+          type={isCloudUser ? "text" : "password"}
+          autoComplete={isCloudUser ? "off" : "current-password"}
+          placeholder={isCloudUser ? "EXCLUIR" : ""}
           value={pw}
           onChange={(e) => {
             setPw(e.target.value);
@@ -96,7 +112,8 @@ function DeleteAccountForm({
 }
 
 export function SettingsPage(): ReactElement {
-  const { db, me, mutate, setTheme, openModal, closeModal, toast, confirm, logout } = useAprova();
+  const { db, me, isCloudUser, mutate, setTheme, openModal, closeModal, toast, confirm, logout } =
+    useAprova();
   const [name, setName] = useState(me?.name ?? "");
   const [username, setUsername] = useState(me?.username ?? "");
   const [accErrs, setAccErrs] = useState<AccountErrors>({});
@@ -128,7 +145,7 @@ export function SettingsPage(): ReactElement {
     .map((m) => getUser(db, m.b))
     .filter((u) => u !== undefined);
 
-  const saveAccount = (e: React.SyntheticEvent<HTMLFormElement>): void => {
+  const saveAccount = async (e: React.SyntheticEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     const cleanUn = username.trim().toLowerCase();
     const errs: AccountErrors = {};
@@ -146,6 +163,13 @@ export function SettingsPage(): ReactElement {
     if (errs.name !== undefined || errs.username !== undefined) {
       return;
     }
+    if (isCloudUser) {
+      const res = await syncCloudProfile({ ...me, name: name.trim(), username: cleanUn });
+      if (!res.ok) {
+        setAccErrs({ username: res.error ?? "Não foi possível salvar." });
+        return;
+      }
+    }
     mutate((draft) => {
       const u = getUser(draft, me.id);
       if (u !== undefined) {
@@ -159,9 +183,15 @@ export function SettingsPage(): ReactElement {
   const savePassword = async (e: React.SyntheticEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     const errs: PasswordErrors = {};
-    const curCheck = await verifyPassword(curPw, me);
-    if (!curCheck.ok) {
-      errs.current = me.pw === undefined ? "Conta sem senha." : "Senha atual incorreta.";
+    if (isCloudUser) {
+      if (curPw.trim() === "") {
+        errs.current = "Informe sua senha atual.";
+      }
+    } else {
+      const curCheck = await verifyPassword(curPw, me);
+      if (!curCheck.ok) {
+        errs.current = me.pw === undefined ? "Conta sem senha." : "Senha atual incorreta.";
+      }
     }
     const pe = validatePassword(nextPw);
     if (pe !== null) {
@@ -171,6 +201,21 @@ export function SettingsPage(): ReactElement {
     }
     setPwErrs(errs);
     if (errs.current !== undefined || errs.next !== undefined || errs.confirm !== undefined) {
+      return;
+    }
+    if (isCloudUser) {
+      const { error } = await supabase.auth.updateUser({
+        password: nextPw,
+        current_password: curPw,
+      });
+      if (error !== null) {
+        setPwErrs({ current: translateAuthError(error.message) });
+        return;
+      }
+      setCurPw("");
+      setNextPw("");
+      setConfPw("");
+      toast("Senha alterada.", "ok");
       return;
     }
     const salt = uid("s");
@@ -218,7 +263,15 @@ export function SettingsPage(): ReactElement {
     openModal({
       title: "Excluir conta",
       size: "narrow",
-      content: <DeleteAccountForm user={me} mutate={mutate} closeModal={closeModal} logout={logout} />,
+      content: (
+        <DeleteAccountForm
+          user={me}
+          isCloudUser={isCloudUser}
+          mutate={mutate}
+          closeModal={closeModal}
+          logout={logout}
+        />
+      ),
     });
   };
 
@@ -241,7 +294,7 @@ export function SettingsPage(): ReactElement {
           <div className="card-h">
             <h2><Icon name="user" /> Conta</h2>
           </div>
-          <form className="stack" noValidate onSubmit={saveAccount}>
+          <form className="stack" noValidate onSubmit={(e) => void saveAccount(e)}>
             <div className="form-grid">
               <div className={accErrs.name === undefined ? "field" : "field bad"}>
                 <label htmlFor="f-set-name">Nome</label>

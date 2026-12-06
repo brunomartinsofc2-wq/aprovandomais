@@ -528,6 +528,13 @@ a.card, button.card { transition: transform .15s, border-color .15s; } a.card:ho
 .auth-form .auth-submit { width: 100%; min-height: 48px; margin-top: 2px; border-radius: 12px; font-size: 1rem; font-weight: 800; box-shadow: 0 8px 20px rgba(165, 214, 0, .28); }
 .auth-signup-prompt { margin-top: 2px; text-align: center; color: var(--head); font-size: .87rem; font-weight: 600; }
 .auth-signup-prompt .link { color: var(--primary); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.auth-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .78rem; font-weight: 600; }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.auth-oauth-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.auth-oauth-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--head); font-size: .86rem; font-weight: 700; cursor: pointer; transition: border-color .15s, background .15s; }
+.auth-oauth-btn:hover { border-color: var(--primary); background: var(--primary-soft); }
+.auth-oauth-btn:disabled { opacity: .6; cursor: not-allowed; }
+[data-theme="dark"] .auth-oauth-btn { background: var(--surface2); }
 .auth-demo-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 14px; border: 1px solid rgba(255, 255, 255, .36); border-radius: 14px; background: rgba(7, 20, 96, .78); color: #fff; backdrop-filter: blur(12px); box-shadow: 0 10px 26px rgba(2, 8, 54, .22); }
 .auth-demo-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--lime); font-size: .78rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .auth-demo-link:hover { text-decoration: underline; text-underline-offset: 3px; }
