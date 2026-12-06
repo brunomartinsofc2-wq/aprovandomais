@@ -377,6 +377,12 @@ export function SignupPage(): ReactElement {
       setFormError(translateAuthError(signUpErr.message));
       return;
     }
+    if (data.user !== null && data.user.identities !== undefined && data.user.identities.length === 0) {
+      setFormError(
+        "Já existe uma conta com este e-mail. Entre com Google/Lovable ou use \"Esqueceu sua senha?\" na tela de login.",
+      );
+      return;
+    }
     if (data.session === null) {
       setPendingEmail(cleanEmail);
       return;
@@ -394,7 +400,7 @@ export function SignupPage(): ReactElement {
               <p>Quase lá! Falta apenas ativar sua conta.</p>
             </header>
             <div className="note info">
-              Enviamos um link de confirmação para <b>{pendingEmail}</b>. Abra seu e-mail e clique no link para entrar no APROVA.
+              Enviamos um link de confirmação para <b>{pendingEmail}</b>. Abra seu e-mail (confira também a pasta de spam) e clique no link para entrar no APROVA.
             </div>
             <a className="btn lg auth-submit" href="#entrar">
               Voltar para entrar
