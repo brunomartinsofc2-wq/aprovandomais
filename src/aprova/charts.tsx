@@ -184,6 +184,17 @@ export function LineChart({
   }
   const activePoint = hoverIdx === null ? undefined : points[hoverIdx];
 
+  const focusPoint = (idx: number): void => {
+    const pt = points[idx];
+    const el = ref.current;
+    if (pt === undefined || el === null) {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    setHoverIdx(idx);
+    setTip({ title: pt.title, lines: [pt.detail], x: rect.left + xOf(idx), y: rect.top + yOf(pt.y) });
+  };
+
   const onPointer = (e: React.PointerEvent<SVGRectElement>): void => {
     const rect = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
     if (rect === undefined || n === 0) {
@@ -199,7 +210,34 @@ export function LineChart({
   };
 
   return (
-    <div className="chart" ref={ref} style={{ height }}>
+    <div
+      className="chart"
+      ref={ref}
+      style={{ height }}
+      tabIndex={n > 0 ? 0 : undefined}
+      aria-label={`${label}. Use as setas esquerda e direita para navegar nos pontos.`}
+      onFocus={() => {
+        if (n > 0) {
+          focusPoint(hoverIdx ?? n - 1);
+        }
+      }}
+      onBlur={() => {
+        setHoverIdx(null);
+        setTip(null);
+      }}
+      onKeyDown={(e) => {
+        if (n === 0) {
+          return;
+        }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          focusPoint(Math.max(0, (hoverIdx ?? n - 1) - 1));
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          focusPoint(Math.min(n - 1, (hoverIdx ?? 0) + 1));
+        }
+      }}
+    >
       <svg width={w} height={h} viewBox={`0 0 ${String(w)} ${String(h)}`} role="img" aria-label={label}>
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
@@ -293,6 +331,7 @@ export function BarsChart({
 }): ReactElement {
   const { ref, w, h } = useChartSize(400, height);
   const [tip, setTip] = useState<TipState | null>(null);
+  const [focusIdx, setFocusIdx] = useState<number | null>(null);
   const n = Math.max(1, bars.length);
   const iw = Math.max(20, w - MARGIN.l - MARGIN.r);
   const ih = Math.max(20, h - MARGIN.t - MARGIN.b);
@@ -306,8 +345,51 @@ export function BarsChart({
     ticks.push(v);
   }
 
+  const focusBar = (idx: number): void => {
+    const o = bars[idx];
+    const el = ref.current;
+    if (o === undefined || el === null) {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    setFocusIdx(idx);
+    setTip({
+      title: o.title,
+      lines: o.lines,
+      x: rect.left + MARGIN.l + band * idx + band / 2,
+      y: rect.top + yOf(o.value),
+    });
+  };
+
   return (
-    <div className="chart" ref={ref} style={{ height }}>
+    <div
+      className="chart"
+      ref={ref}
+      style={{ height }}
+      tabIndex={bars.length > 0 ? 0 : undefined}
+      aria-label={`${label}. Use as setas esquerda e direita para navegar nas barras.`}
+      onFocus={() => {
+        if (bars.length > 0) {
+          focusBar(focusIdx ?? bars.length - 1);
+        }
+      }}
+      onBlur={() => {
+        setFocusIdx(null);
+        setTip(null);
+      }}
+      onKeyDown={(e) => {
+        if (bars.length === 0) {
+          return;
+        }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          focusBar(Math.max(0, (focusIdx ?? bars.length - 1) - 1));
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          focusBar(Math.min(bars.length - 1, (focusIdx ?? 0) + 1));
+        }
+      }}
+    >
       <svg width={w} height={h} viewBox={`0 0 ${String(w)} ${String(h)}`} role="img" aria-label={label}>
         {ticks.map((v) => (
           <g key={v}>
@@ -383,6 +465,8 @@ export function DonutChart({
   size?: number;
 }): ReactElement {
   const [tip, setTip] = useState<TipState | null>(null);
+  const [focusIdx, setFocusIdx] = useState<number | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const rOuter = size / 2 - 4;
   const rInner = rOuter * 0.64;
   const cx = size / 2;
@@ -411,8 +495,46 @@ export function DonutChart({
     }
   }
 
+  const focusSlice = (idx: number): void => {
+    const item = renderedSlices[idx];
+    const el = wrapRef.current;
+    if (item === undefined || el === null) {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    setFocusIdx(idx);
+    setTip({ title: item.slice.title, lines: [item.slice.detail], x: rect.left + cx, y: rect.top + cy });
+  };
+
   return (
-    <div className="chart" style={{ width: size, height: size }}>
+    <div
+      ref={wrapRef}
+      className="chart"
+      style={{ width: size, height: size }}
+      tabIndex={renderedSlices.length > 0 ? 0 : undefined}
+      aria-label={`${label}. Use as setas esquerda e direita para navegar nas fatias.`}
+      onFocus={() => {
+        if (renderedSlices.length > 0) {
+          focusSlice(focusIdx ?? 0);
+        }
+      }}
+      onBlur={() => {
+        setFocusIdx(null);
+        setTip(null);
+      }}
+      onKeyDown={(e) => {
+        if (renderedSlices.length === 0) {
+          return;
+        }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          focusSlice(Math.max(0, (focusIdx ?? 0) - 1));
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          focusSlice(Math.min(renderedSlices.length - 1, (focusIdx ?? 0) + 1));
+        }
+      }}
+    >
       <svg width={size} height={size} viewBox={`0 0 ${String(size)} ${String(size)}`} role="img" aria-label={label}>
         {total === 0 ? (
           <circle
@@ -486,6 +608,7 @@ export function SparkChart({
   const gid = useId();
   const { ref, w, h } = useChartSize(150, height);
   const [tip, setTip] = useState<TipState | null>(null);
+  const [focusIdx, setFocusIdx] = useState<number | null>(null);
   const n = values.length;
   const max = Math.max(...values, 0.1);
   const pad = 4;
@@ -510,8 +633,46 @@ export function SparkChart({
     }
   };
 
+  const focusSpark = (idx: number): void => {
+    const t = tips[idx];
+    const el = ref.current;
+    if (t === undefined || el === null) {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    setFocusIdx(idx);
+    setTip({ title: t.title, lines: [t.detail], x: rect.left + xOf(idx), y: rect.top + yOf(values[idx] ?? 0) });
+  };
+
   return (
-    <div className="chart" ref={ref} style={{ height }}>
+    <div
+      className="chart"
+      ref={ref}
+      style={{ height }}
+      tabIndex={n > 0 ? 0 : undefined}
+      aria-label={`${label}. Use as setas esquerda e direita para navegar.`}
+      onFocus={() => {
+        if (n > 0) {
+          focusSpark(focusIdx ?? n - 1);
+        }
+      }}
+      onBlur={() => {
+        setFocusIdx(null);
+        setTip(null);
+      }}
+      onKeyDown={(e) => {
+        if (n === 0) {
+          return;
+        }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          focusSpark(Math.max(0, (focusIdx ?? n - 1) - 1));
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          focusSpark(Math.min(n - 1, (focusIdx ?? 0) + 1));
+        }
+      }}
+    >
       <svg width={w} height={h} viewBox={`0 0 ${String(w)} ${String(h)}`} role="img" aria-label={label}>
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">

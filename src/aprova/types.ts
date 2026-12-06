@@ -21,12 +21,21 @@ export type StudyMode = "free" | "pomodoro" | "custom";
 
 export type SoundId = "lofi" | "instr" | "rain" | "forest" | "white" | "cafe" | "nature";
 
-export type NotifType = "like" | "comment" | "follow" | "answer" | "solution" | "system" | "xp";
+export type NotifType =
+  | "like"
+  | "comment"
+  | "follow"
+  | "follow_request"
+  | "answer"
+  | "solution"
+  | "system"
+  | "xp";
 
 export type RouteName =
   | "entrar"
   | "cadastro"
   | "recuperar"
+  | "privacidade"
   | "inicio"
   | "estudar"
   | "comunidade"
@@ -112,6 +121,7 @@ export interface User {
   settings: UserSettings;
   salt?: string;
   pw?: string;
+  pwIter?: number;
   reset?: PasswordResetToken;
 }
 
@@ -140,12 +150,70 @@ export interface StudyRecord {
   comments: Array<RecordComment>;
   shares: number;
   demo: boolean;
+  manual?: boolean;
+  measuredSeconds?: number;
 }
 
 export interface FollowEdge {
   a: string;
   b: string;
   at: number;
+}
+
+export interface FollowRequest {
+  from: string;
+  to: string;
+  at: number;
+}
+
+export interface BlockEdge {
+  a: string;
+  b: string;
+  at: number;
+}
+
+export interface MuteEdge {
+  a: string;
+  b: string;
+  at: number;
+}
+
+export type ReportTargetKind = "post" | "comment" | "question" | "answer" | "profile";
+
+export type ReportReason = "spam" | "ofensa" | "improprio" | "fraude" | "outro";
+
+export interface ReportItem {
+  id: string;
+  reporterId: string;
+  targetKind: ReportTargetKind;
+  targetId: string;
+  targetUserId: string;
+  reason: ReportReason;
+  note: string;
+  at: number;
+}
+
+export type FollowActionResult = "followed" | "unfollowed" | "requested" | "cancelled" | "blocked";
+
+export type LeagueTierId = "bronze" | "prata" | "ouro" | "diamante";
+
+export interface LeagueRow {
+  user: User;
+  weeklyXp: number;
+  prevWeeklyXp: number;
+  evolution: number;
+  streak: number;
+  level: number;
+  zone: "promote" | "relegate" | "stay";
+}
+
+export interface LeagueStandings {
+  tier: LeagueTierId;
+  name: string;
+  minLevel: number;
+  maxLevel: number | null;
+  rows: Array<LeagueRow>;
+  myRank: number;
 }
 
 export interface QuestionAnswer {
@@ -227,6 +295,10 @@ export interface AprovaDb {
   users: Array<User>;
   records: Array<StudyRecord>;
   follows: Array<FollowEdge>;
+  followRequests: Array<FollowRequest>;
+  blocks: Array<BlockEdge>;
+  mutes: Array<MuteEdge>;
+  reports: Array<ReportItem>;
   questions: Array<QuestionItem>;
   materials: Array<MaterialItem>;
   recs: Array<RecommendationItem>;

@@ -3,11 +3,24 @@ import type { ReactElement } from "react";
 
 import { audioEngine } from "./audio";
 import { DemoTag, ModalHost, ToastHost } from "./components/UiPrimitives";
-import { computeLevel, fmtAgo, fmtClock, fmtNum, getUser, totalXp } from "./core";
+import {
+  POMODORO_ALERTS_KEY,
+  approveFollowRequest,
+  computeLevel,
+  fmtAgo,
+  fmtClock,
+  fmtNum,
+  getUser,
+  hasPendingFollowRequest,
+  lsGetJson,
+  rejectFollowRequest,
+  totalXp,
+} from "./core";
 import { AprovaLogo, Icon, UserAvatar } from "./icons";
 import { LoginPage, RecoverPage, SignupPage } from "./pages/AuthPages";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
+import { PrivacyPage } from "./pages/PrivacyPage";
 import { QaDetailPage, QaListPage } from "./pages/QaPages";
 import { RankingPage } from "./pages/RankingPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -27,6 +40,23 @@ const NAV_ITEMS: ReadonlyArray<readonly [RouteName, string, string]> = [
 ];
 
 const AUTH_ROUTES: ReadonlySet<RouteName> = new Set(["entrar", "cadastro", "recuperar"]);
+const ROUTE_TITLES: Record<RouteName, string> = {
+  entrar: "Entrar",
+  cadastro: "Criar conta",
+  recuperar: "Recuperar senha",
+  privacidade: "Política de Privacidade e Termos de Uso",
+  inicio: "Início",
+  estudar: "Central de estudos",
+  comunidade: "Comunidade",
+  post: "Publicação",
+  duvidas: "Dúvidas",
+  duvida: "Detalhes da dúvida",
+  biblioteca: "Biblioteca",
+  ranking: "Ranking",
+  perfil: "Perfil",
+  busca: "Busca",
+  configuracoes: "Configurações",
+};
 
 function navKeyFor(name: RouteName): RouteName | null {
   if (name === "post") {
@@ -49,6 +79,8 @@ function AprovaInner(): ReactElement {
     route,
     query,
     dark,
+    corruptedBackup,
+    dismissCorruptedBackup,
     mutate,
     navigate,
     setQuery,
@@ -61,6 +93,7 @@ function AprovaInner(): ReactElement {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [timerPillText, setTimerPillText] = useState("");
+  const [routeAnnouncement, setRouteAnnouncement] = useState("");
 
   useEffect(() => {
     setSearchText(query);
@@ -70,7 +103,7 @@ function AprovaInner(): ReactElement {
     if (!ready) {
       return;
     }
-    if (me === undefined && (route.name === null || !AUTH_ROUTES.has(route.name))) {
+    if (me === undefined && (route.name === null || (!AUTH_ROUTES.has(route.name) && route.name !== "privacidade"))) {
       window.location.replace("#entrar");
       return;
     }
@@ -80,19 +113,50 @@ function AprovaInner(): ReactElement {
   }, [ready, me, route.name]);
 
   useEffect(() => {
+    if (!ready || route.name === null) {
+      return;
+    }
+    setRouteAnnouncement(`Página ${ROUTE_TITLES[route.name]} carregada.`);
+  }, [ready, route.name, route.arg]);
+
+  useEffect(() => {
     if (me === undefined) {
       setTimerPillText("");
       return () => {
         // noop
       };
     }
+    let blinkMsg = "";
+    let blinkToggle = false;
+    const onVisibility = (): void => {
+      if (!document.hidden) {
+        blinkMsg = "";
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const id = setInterval(() => {
       tickTimer(me.id, (msg) => {
         audioEngine.chime();
         toast(msg);
+        const alertsEnabled = lsGetJson<boolean>(POMODORO_ALERTS_KEY, true);
+        if (alertsEnabled) {
+          if (document.hidden) {
+            blinkMsg = msg;
+          }
+          if ("Notification" in window && Notification.permission === "granted") {
+            try {
+              new Notification("APROVA · Pomodoro", { body: msg });
+            } catch {
+              // ignore notification constructor errors
+            }
+          }
+        }
       });
       const snap = getTimerSnapshot(me.id);
-      if (snap !== null && !snap.paused) {
+      if (blinkMsg !== "" && document.hidden) {
+        blinkToggle = !blinkToggle;
+        document.title = blinkToggle ? `⏰ ${blinkMsg}` : "APROVA";
+      } else if (snap !== null && !snap.paused) {
         document.title = `${fmtClock(snap.shown)} · Aprova`;
       } else {
         document.title = "APROVA";
@@ -107,6 +171,7 @@ function AprovaInner(): ReactElement {
     }, 500);
     return () => {
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [me, route.name, toast]);
 
@@ -147,7 +212,9 @@ function AprovaInner(): ReactElement {
   }
 
   if (me === undefined) {
-    const authPage = route.name === "cadastro" ? (
+    const authPage = route.name === "privacidade" ? (
+      <PrivacyPage />
+    ) : route.name === "cadastro" ? (
       <SignupPage />
     ) : route.name === "recuperar" ? (
       <RecoverPage />
@@ -156,6 +223,7 @@ function AprovaInner(): ReactElement {
     );
     return (
       <>
+        <div className="sr" role="status" aria-live="polite">{routeAnnouncement}</div>
         {authPage}
         <ModalHost />
         <ToastHost />
@@ -201,6 +269,9 @@ function AprovaInner(): ReactElement {
     if (activeRoute === "configuracoes") {
       return <SettingsPage />;
     }
+    if (activeRoute === "privacidade") {
+      return <PrivacyPage />;
+    }
     return <HomePage />;
   };
 
@@ -240,6 +311,37 @@ function AprovaInner(): ReactElement {
       </aside>
 
       <main className="main">
+        <div className="sr" role="status" aria-live="polite">{routeAnnouncement}</div>
+        {corruptedBackup === null ? null : (
+          <div className="note" role="alert" style={{ marginBottom: 16 }}>
+            <div className="row wrap between" style={{ gap: 10 }}>
+              <span>
+                Os dados salvos neste navegador estavam corrompidos. Guardamos uma cópia de segurança sem sobrescrever.
+              </span>
+              <div className="row wrap">
+                <button
+                  type="button"
+                  className="btn soft sm"
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(corruptedBackup)
+                      .then(() => {
+                        toast("Cópia dos dados corrompidos copiada.", "ok");
+                      })
+                      .catch(() => {
+                        toast("Não foi possível copiar automaticamente.", "error");
+                      });
+                  }}
+                >
+                  Copiar cópia de segurança
+                </button>
+                <button type="button" className="btn ghost sm" onClick={dismissCorruptedBackup}>
+                  Fechar aviso
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <header className="topbar">
           <form
             className="search"
@@ -264,6 +366,16 @@ function AprovaInner(): ReactElement {
             />
           </form>
           <div className="top-actions">
+            <button
+              type="button"
+              className="icon-btn mobile-search-btn"
+              aria-label="Pesquisar estudantes e conteúdos"
+              onClick={() => {
+                navigate("#busca");
+              }}
+            >
+              <Icon name="search" />
+            </button>
             {timerPillText === "" ? null : (
               <a className="btn soft sm" href="#estudar">
                 <Icon name="timer" /> {timerPillText}
@@ -315,34 +427,88 @@ function AprovaInner(): ReactElement {
                     </button>
                   </div>
                   {myNotifs.length > 0 ? (
-                    myNotifs.map((n) => (
-                      <a
-                        key={n.id}
-                        href={n.link === "" ? "#inicio" : n.link}
-                        className={n.read ? "" : "unread"}
-                        onClick={() => {
-                          mutate((draft) => {
-                            const target = draft.notifs.find((x) => x.id === n.id);
-                            if (target !== undefined) {
-                              target.read = true;
-                            }
-                          });
-                          setBellOpen(false);
-                        }}
-                      >
-                        {n.from === null ? (
-                          <div className="avatar sm" style={{ background: "var(--primary)" }}>
-                            <Icon name="zap" />
-                          </div>
-                        ) : (
-                          <UserAvatar user={getUser(db, n.from)} size="sm" />
-                        )}
-                        <div className="grow small">
-                          {n.text} <DemoTag demo={n.demo} />
-                          <div className="tiny muted">{fmtAgo(n.at)}</div>
+                    myNotifs.map((n) => {
+                      const isPendingReq =
+                        n.type === "follow_request" &&
+                        n.from !== null &&
+                        hasPendingFollowRequest(db, n.from, me.id);
+                      return (
+                        <div key={n.id} className={n.read ? "" : "unread"} style={{ borderRadius: 12 }}>
+                          <a
+                            href={n.link === "" ? "#inicio" : n.link}
+                            onClick={() => {
+                              mutate((draft) => {
+                                const target = draft.notifs.find((x) => x.id === n.id);
+                                if (target !== undefined) {
+                                  target.read = true;
+                                }
+                              });
+                              setBellOpen(false);
+                            }}
+                          >
+                            {n.from === null ? (
+                              <div className="avatar sm" style={{ background: "var(--primary)" }}>
+                                <Icon name="zap" />
+                              </div>
+                            ) : (
+                              <UserAvatar user={getUser(db, n.from)} size="sm" />
+                            )}
+                            <div className="grow small">
+                              {n.text} <DemoTag demo={n.demo} />
+                              <div className="tiny muted">{fmtAgo(n.at)}</div>
+                            </div>
+                          </a>
+                          {isPendingReq && n.from !== null ? (
+                            <div className="row" style={{ padding: "0 12px 10px 52px", gap: 8 }}>
+                              <button
+                                type="button"
+                                className="btn sm"
+                                onClick={() => {
+                                  const requesterId = n.from;
+                                  if (requesterId === null) {
+                                    return;
+                                  }
+                                  const ok = mutate((draft) => {
+                                    approveFollowRequest(draft, me.id, requesterId);
+                                    const target = draft.notifs.find((x) => x.id === n.id);
+                                    if (target !== undefined) {
+                                      target.read = true;
+                                    }
+                                  });
+                                  if (ok) {
+                                    toast("Pedido aceito.", "ok");
+                                  }
+                                }}
+                              >
+                                Aceitar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn ghost sm"
+                                onClick={() => {
+                                  const requesterId = n.from;
+                                  if (requesterId === null) {
+                                    return;
+                                  }
+                                  const ok = mutate((draft) => {
+                                    rejectFollowRequest(draft, me.id, requesterId);
+                                    const target = draft.notifs.find((x) => x.id === n.id);
+                                    if (target !== undefined) {
+                                      target.read = true;
+                                    }
+                                  });
+                                  if (ok) {
+                                    toast("Pedido recusado.");
+                                  }
+                                }}
+                              >
+                                Recusar
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
-                      </a>
-                    ))
+                      );
+                    })
                   ) : (
                     <div className="empty small">Nada por aqui ainda.</div>
                   )}

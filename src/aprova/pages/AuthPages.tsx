@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import {
+  PBKDF2_ITERATIONS,
   createUserBase,
+  getUser,
   hashPassword,
   pushNotify,
   uid,
@@ -10,6 +12,7 @@ import {
   validateName,
   validatePassword,
   validateUsername,
+  verifyPassword,
 } from "../core";
 import { AuthArtwork } from "../components/AuthArtwork";
 import { Icon } from "../icons";
@@ -82,7 +85,7 @@ const PROTO_NOTE = (
 );
 
 export function LoginPage(): ReactElement {
-  const { db, loginUser, toast } = useAprova();
+  const { db, mutate, loginUser, toast } = useAprova();
   const [id, setId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -102,8 +105,18 @@ export function LoginPage(): ReactElement {
       (u) => u.pw !== undefined && (u.email === clean || u.username === clean),
     );
     if (user !== undefined && user.salt !== undefined && user.pw !== undefined) {
-      const hashed = await hashPassword(rawPw, user.salt);
-      if (hashed === user.pw) {
+      const check = await verifyPassword(rawPw, user);
+      if (check.ok) {
+        if (check.needsUpgrade) {
+          const upgraded = await hashPassword(rawPw, user.salt, PBKDF2_ITERATIONS);
+          mutate((draft) => {
+            const target = getUser(draft, user.id);
+            if (target !== undefined) {
+              target.pw = upgraded;
+              target.pwIter = PBKDF2_ITERATIONS;
+            }
+          });
+        }
         lockState.tries = 0;
         setBusy(false);
         loginUser(user.id, remember);
@@ -276,10 +289,11 @@ export function SignupPage(): ReactElement {
     }
     setBusy(true);
     const salt = uid("s");
-    const pw = await hashPassword(password, salt);
+    const pw = await hashPassword(password, salt, PBKDF2_ITERATIONS);
     const newUser = createUserBase({ name: name.trim(), username: cleanUser, email: cleanEmail });
     newUser.salt = salt;
     newUser.pw = pw;
+    newUser.pwIter = PBKDF2_ITERATIONS;
     mutate((draft) => {
       draft.users.push(newUser);
       if (demoData) {
@@ -395,7 +409,11 @@ export function SignupPage(): ReactElement {
         <div className={errors["terms"] === undefined ? "field" : "field bad"}>
           <label className="switch" style={{ padding: 0 }}>
             <span className="small">
-              Li e aceito a política de privacidade. Meus dados ficam somente neste navegador e meus registros são privados até eu publicá-los.
+              Li e aceito a{" "}
+              <a className="link" href="#privacidade">
+                política de privacidade e termos de uso
+              </a>
+              . Meus dados ficam somente neste navegador e meus registros começam privados.
             </span>
             <input
               type="checkbox"
@@ -486,12 +504,13 @@ export function RecoverPage(): ReactElement {
       return;
     }
     const salt = uid("s");
-    const hashed = await hashPassword(nextPw, salt);
+    const hashed = await hashPassword(nextPw, salt, PBKDF2_ITERATIONS);
     mutate((draft) => {
       const target = draft.users.find((u) => u.id === user.id);
       if (target !== undefined) {
         target.salt = salt;
         target.pw = hashed;
+        target.pwIter = PBKDF2_ITERATIONS;
         delete target.reset;
       }
     });

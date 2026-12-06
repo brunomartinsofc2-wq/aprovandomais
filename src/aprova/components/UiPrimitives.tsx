@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 
-import { getSubject, photoSrc } from "../core";
+import { getSubject, photoSrc, reportContent } from "../core";
 import { Icon } from "../icons";
 import { useAprova } from "../store";
-import type { SubjectId } from "../types";
+import type { ReportReason, ReportTargetKind, SubjectId } from "../types";
 
 export function SubjectChip({ subjectId }: { subjectId: SubjectId }): ReactElement {
   const s = getSubject(subjectId);
@@ -357,6 +357,60 @@ export function ActionMenu({
 
 export function ModalHost(): ReactElement | null {
   const { modal, closeModal } = useAprova();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (modal === null) {
+      return () => {
+        // noop
+      };
+    }
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const selector =
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const getFocusable = (): Array<HTMLElement> => {
+      if (dialog === null) {
+        return [];
+      }
+      return Array.from(dialog.querySelectorAll<HTMLElement>(selector)).filter(
+        (el) => el.offsetParent !== null,
+      );
+    };
+    const initial = getFocusable();
+    if (initial[0] !== undefined) {
+      initial[0].focus();
+    } else {
+      dialog?.focus();
+    }
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key !== "Tab") {
+        return;
+      }
+      const focusables = getFocusable();
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables.at(-1);
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus();
+    };
+  }, [modal]);
+
   if (modal === null) {
     return null;
   }
@@ -370,6 +424,8 @@ export function ModalHost(): ReactElement | null {
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={modal.size === undefined || modal.size === "" ? "modal" : `modal ${modal.size}`}
         role="dialog"
         aria-modal="true"
@@ -402,4 +458,127 @@ export function ToastHost(): ReactElement | null {
       ))}
     </div>
   );
+}
+
+const REPORT_REASONS: ReadonlyArray<readonly [ReportReason, string]> = [
+  ["spam", "Spam ou propaganda"],
+  ["ofensa", "Ofensa ou assédio"],
+  ["improprio", "Conteúdo impróprio"],
+  ["fraude", "Fraude de tempo ou XP"],
+  ["outro", "Outro motivo"],
+];
+
+function ReportForm({
+  reporterId,
+  targetKind,
+  targetId,
+  targetUserId,
+  mutate,
+  closeModal,
+  toast,
+}: {
+  reporterId: string;
+  targetKind: ReportTargetKind;
+  targetId: string;
+  targetUserId: string;
+  mutate: ReturnType<typeof useAprova>["mutate"];
+  closeModal: ReturnType<typeof useAprova>["closeModal"];
+  toast: ReturnType<typeof useAprova>["toast"];
+}): ReactElement {
+  const [reason, setReason] = useState<ReportReason>("spam");
+  const [note, setNote] = useState("");
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const ok = mutate((draft) => {
+          reportContent(draft, {
+            reporterId,
+            targetKind,
+            targetId,
+            targetUserId,
+            reason,
+            note,
+          });
+        });
+        if (ok) {
+          closeModal();
+          toast("Denúncia registrada. Obrigado por ajudar a manter a comunidade segura.", "ok");
+        }
+      }}
+    >
+      <div className="field">
+        <div className="lbl">Motivo da denúncia</div>
+        <div className="stack" style={{ gap: 8 }}>
+          {REPORT_REASONS.map(([val, lbl]) => (
+            <label key={val} className={reason === val ? "chip on" : "chip"} style={{ cursor: "pointer" }}>
+              <input
+                className="sr"
+                type="radio"
+                name="report-reason"
+                value={val}
+                checked={reason === val}
+                onChange={() => {
+                  setReason(val);
+                }}
+              />
+              {lbl}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="f-rep-note">Detalhes <span className="muted">(opcional)</span></label>
+        <textarea
+          className="input"
+          id="f-rep-note"
+          maxLength={300}
+          placeholder="Conte brevemente o que aconteceu."
+          value={note}
+          onChange={(e) => {
+            setNote(e.target.value);
+          }}
+        />
+      </div>
+      <div className="modal-f">
+        <button type="button" className="btn ghost" onClick={closeModal}>
+          Cancelar
+        </button>
+        <button type="submit" className="btn danger">
+          Enviar denúncia
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function openReportModal(
+  input: {
+    reporterId: string;
+    targetKind: ReportTargetKind;
+    targetId: string;
+    targetUserId: string;
+    label: string;
+  },
+  openModal: ReturnType<typeof useAprova>["openModal"],
+  closeModal: ReturnType<typeof useAprova>["closeModal"],
+  mutate: ReturnType<typeof useAprova>["mutate"],
+  toast: ReturnType<typeof useAprova>["toast"],
+): void {
+  openModal({
+    title: `Denunciar ${input.label}`,
+    size: "narrow",
+    content: (
+      <ReportForm
+        reporterId={input.reporterId}
+        targetKind={input.targetKind}
+        targetId={input.targetId}
+        targetUserId={input.targetUserId}
+        mutate={mutate}
+        closeModal={closeModal}
+        toast={toast}
+      />
+    ),
+  });
 }

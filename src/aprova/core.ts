@@ -7,11 +7,18 @@ import type {
   AudioPrefs,
   ChallengeState,
   Difficulty,
+  FollowActionResult,
+  FollowRequest,
   GoalLogEntry,
+  LeagueRow,
+  LeagueStandings,
+  LeagueTierId,
   LevelInfo,
   MaterialCategory,
   NotifType,
   PendingSession,
+  ReportReason,
+  ReportTargetKind,
   StudyConfig,
   StudyRecord,
   SubjectId,
@@ -25,6 +32,9 @@ export const DB_KEY = "aprova.db.v1";
 export const AUTH_KEY = "aprova.auth";
 export const THEME_KEY = "aprova.theme";
 export const PERIOD_KEY = "aprova.period";
+export const POMODORO_ALERTS_KEY = "aprova.pomodoro.alerts";
+export const PBKDF2_ITERATIONS = 600_000;
+export const LEGACY_PBKDF2_ITERATIONS = 60_000;
 
 export const SUBJECTS: ReadonlyArray<SubjectInfo> = [
   {
@@ -314,6 +324,10 @@ export function emptyDb(): AprovaDb {
     users: [],
     records: [],
     follows: [],
+    followRequests: [],
+    blocks: [],
+    mutes: [],
+    reports: [],
     questions: [],
     materials: [],
     recs: [],
@@ -321,6 +335,32 @@ export function emptyDb(): AprovaDb {
     xp: [],
     claims: [],
   };
+}
+
+export function normalizeDb(raw: Partial<AprovaDb>): AprovaDb {
+  return {
+    version: raw.version ?? 1,
+    users: Array.isArray(raw.users) ? raw.users : [],
+    records: Array.isArray(raw.records) ? raw.records : [],
+    follows: Array.isArray(raw.follows) ? raw.follows : [],
+    followRequests: Array.isArray(raw.followRequests) ? raw.followRequests : [],
+    blocks: Array.isArray(raw.blocks) ? raw.blocks : [],
+    mutes: Array.isArray(raw.mutes) ? raw.mutes : [],
+    reports: Array.isArray(raw.reports) ? raw.reports : [],
+    questions: Array.isArray(raw.questions) ? raw.questions : [],
+    materials: Array.isArray(raw.materials) ? raw.materials : [],
+    recs: Array.isArray(raw.recs) ? raw.recs : [],
+    notifs: Array.isArray(raw.notifs) ? raw.notifs : [],
+    xp: Array.isArray(raw.xp) ? raw.xp : [],
+    claims: Array.isArray(raw.claims) ? raw.claims : [],
+  };
+}
+
+export function isValidDbShape(value: unknown): value is Partial<AprovaDb> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  return "users" in value && Array.isArray(value.users) && "records" in value && Array.isArray(value.records);
 }
 
 export function lsGetJson<T>(key: string, fallback: T): T {
@@ -451,6 +491,28 @@ export function isFollowing(db: AprovaDb, a: string, b: string): boolean {
   return db.follows.some((f) => f.a === a && f.b === b);
 }
 
+export function hasBlocked(db: AprovaDb, a: string, b: string): boolean {
+  return db.blocks.some((x) => x.a === a && x.b === b);
+}
+
+export function isBlocked(db: AprovaDb, a: string, b: string): boolean {
+  return db.blocks.some((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a));
+}
+
+export function isMuted(db: AprovaDb, a: string, b: string): boolean {
+  return db.mutes.some((x) => x.a === a && x.b === b);
+}
+
+export function hasPendingFollowRequest(db: AprovaDb, from: string, to: string): boolean {
+  return db.followRequests.some((r) => r.from === from && r.to === to);
+}
+
+export function getIncomingFollowRequests(db: AprovaDb, userId: string): Array<FollowRequest> {
+  return db.followRequests
+    .filter((r) => r.to === userId && !isBlocked(db, userId, r.from))
+    .toSorted((a, b) => b.at - a.at);
+}
+
 export function getFollowers(db: AprovaDb, userId: string): Array<string> {
   return db.follows.filter((f) => f.b === userId).map((f) => f.a);
 }
@@ -466,8 +528,34 @@ export function canSeeProfile(db: AprovaDb, viewerId: string, owner: User | unde
   if (viewerId === owner.id) {
     return true;
   }
+  if (isBlocked(db, viewerId, owner.id)) {
+    return false;
+  }
   const privacy = owner.privacy.profile;
   return privacy === "public" || (privacy === "followers" && isFollowing(db, viewerId, owner.id));
+}
+
+export function canSeeFollowLists(db: AprovaDb, viewerId: string, owner: User | undefined): boolean {
+  if (owner === undefined) {
+    return false;
+  }
+  if (viewerId === owner.id) {
+    return true;
+  }
+  if (!canSeeProfile(db, viewerId, owner)) {
+    return false;
+  }
+  return owner.privacy.showFollowLists;
+}
+
+export function canDiscoverUser(db: AprovaDb, viewerId: string, user: User): boolean {
+  if (user.id === viewerId) {
+    return false;
+  }
+  if (user.privacy.profile === "private") {
+    return false;
+  }
+  return !isBlocked(db, viewerId, user.id);
 }
 
 export function canSeeRecord(db: AprovaDb, viewerId: string, r: StudyRecord): boolean {
@@ -484,6 +572,7 @@ const NOTIF_GROUP: Record<NotifType, "social" | "answers" | "system"> = {
   like: "social",
   comment: "social",
   follow: "social",
+  follow_request: "social",
   answer: "answers",
   solution: "answers",
   system: "system",
@@ -507,6 +596,12 @@ export function pushNotify(
   if (!user.settings.notif[group]) {
     return;
   }
+  if (
+    (type === "like" || type === "follow" || type === "follow_request") &&
+    db.notifs.some((n) => n.to === to && n.type === type && n.link === link && n.from === from)
+  ) {
+    return;
+  }
   db.notifs.push({
     id: uid("n"),
     to,
@@ -520,14 +615,41 @@ export function pushNotify(
   });
 }
 
-export function toggleFollowEdge(db: AprovaDb, a: string, b: string): boolean {
+export function toggleFollowEdge(db: AprovaDb, a: string, b: string): FollowActionResult {
   if (a === b) {
-    return false;
+    return "unfollowed";
+  }
+  if (isBlocked(db, a, b)) {
+    return "blocked";
   }
   const idx = db.follows.findIndex((f) => f.a === a && f.b === b);
   if (idx >= 0) {
     db.follows.splice(idx, 1);
-    return false;
+    return "unfollowed";
+  }
+  const reqIdx = db.followRequests.findIndex((r) => r.from === a && r.to === b);
+  if (reqIdx >= 0) {
+    db.followRequests.splice(reqIdx, 1);
+    return "cancelled";
+  }
+  const target = getUser(db, b);
+  if (target === undefined || target.privacy.profile === "private") {
+    return "blocked";
+  }
+  if (target.privacy.profile === "followers") {
+    db.followRequests.push({ from: a, to: b, at: Date.now() });
+    const actor = getUser(db, a);
+    if (actor !== undefined) {
+      pushNotify(
+        db,
+        b,
+        "follow_request",
+        `${actor.name} pediu para seguir você.`,
+        "#perfil",
+        a,
+      );
+    }
+    return "requested";
   }
   db.follows.push({ a, b, at: Date.now() });
   const actor = getUser(db, a);
@@ -541,10 +663,105 @@ export function toggleFollowEdge(db: AprovaDb, a: string, b: string): boolean {
       a,
     );
   }
+  return "followed";
+}
+
+export function approveFollowRequest(db: AprovaDb, ownerId: string, requesterId: string): boolean {
+  const idx = db.followRequests.findIndex((r) => r.from === requesterId && r.to === ownerId);
+  if (idx < 0) {
+    return false;
+  }
+  db.followRequests.splice(idx, 1);
+  if (isBlocked(db, ownerId, requesterId)) {
+    return false;
+  }
+  if (!isFollowing(db, requesterId, ownerId)) {
+    db.follows.push({ a: requesterId, b: ownerId, at: Date.now() });
+  }
+  const owner = getUser(db, ownerId);
+  if (owner !== undefined) {
+    pushNotify(
+      db,
+      requesterId,
+      "follow",
+      `${owner.name} aceitou seu pedido para seguir.`,
+      profileHref(owner),
+      ownerId,
+    );
+  }
   return true;
 }
 
-export async function hashPassword(pw: string, salt: string): Promise<string> {
+export function rejectFollowRequest(db: AprovaDb, ownerId: string, requesterId: string): boolean {
+  const idx = db.followRequests.findIndex((r) => r.from === requesterId && r.to === ownerId);
+  if (idx < 0) {
+    return false;
+  }
+  db.followRequests.splice(idx, 1);
+  return true;
+}
+
+export function blockUser(db: AprovaDb, blockerId: string, targetId: string): void {
+  if (blockerId === targetId) {
+    return;
+  }
+  if (!hasBlocked(db, blockerId, targetId)) {
+    db.blocks.push({ a: blockerId, b: targetId, at: Date.now() });
+  }
+  db.follows = db.follows.filter(
+    (f) => !((f.a === blockerId && f.b === targetId) || (f.a === targetId && f.b === blockerId)),
+  );
+  db.followRequests = db.followRequests.filter(
+    (r) => !((r.from === blockerId && r.to === targetId) || (r.from === targetId && r.to === blockerId)),
+  );
+  db.mutes = db.mutes.filter((m) => !(m.a === blockerId && m.b === targetId));
+}
+
+export function unblockUser(db: AprovaDb, blockerId: string, targetId: string): void {
+  db.blocks = db.blocks.filter((x) => !(x.a === blockerId && x.b === targetId));
+}
+
+export function toggleMuteUser(db: AprovaDb, muterId: string, targetId: string): boolean {
+  if (muterId === targetId) {
+    return false;
+  }
+  const idx = db.mutes.findIndex((m) => m.a === muterId && m.b === targetId);
+  if (idx >= 0) {
+    db.mutes.splice(idx, 1);
+    return false;
+  }
+  db.mutes.push({ a: muterId, b: targetId, at: Date.now() });
+  return true;
+}
+
+export function reportContent(
+  db: AprovaDb,
+  input: {
+    reporterId: string;
+    targetKind: ReportTargetKind;
+    targetId: string;
+    targetUserId: string;
+    reason: ReportReason;
+    note: string;
+  },
+): void {
+  db.reports.push({
+    id: uid("rep"),
+    reporterId: input.reporterId,
+    targetKind: input.targetKind,
+    targetId: input.targetId,
+    targetUserId: input.targetUserId,
+    reason: input.reason,
+    note: input.note.trim().slice(0, 300),
+    at: Date.now(),
+  });
+}
+
+export async function hashPassword(
+  pw: string,
+  salt: string,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<string> {
   try {
     if (globalThis.crypto?.subtle !== undefined) {
       const encoder = new TextEncoder();
@@ -559,7 +776,7 @@ export async function hashPassword(pw: string, salt: string): Promise<string> {
         {
           name: "PBKDF2",
           salt: encoder.encode(salt),
-          iterations: 60_000,
+          iterations,
           hash: "SHA-256",
         },
         key,
@@ -571,6 +788,27 @@ export async function hashPassword(pw: string, salt: string): Promise<string> {
     // fallback below
   }
   return `weak-${hashStr(salt + pw).toString(16)}`;
+}
+
+export async function verifyPassword(
+  pw: string,
+  user: User,
+): Promise<{ ok: boolean; needsUpgrade: boolean }> {
+  if (user.pw === undefined || user.salt === undefined) {
+    return { ok: false, needsUpgrade: false };
+  }
+  const iter = user.pwIter ?? LEGACY_PBKDF2_ITERATIONS;
+  const hashed = await hashPassword(pw, user.salt, iter);
+  if (hashed === user.pw) {
+    return { ok: true, needsUpgrade: iter < PBKDF2_ITERATIONS };
+  }
+  if (iter !== LEGACY_PBKDF2_ITERATIONS) {
+    const legacy = await hashPassword(pw, user.salt, LEGACY_PBKDF2_ITERATIONS);
+    if (legacy === user.pw) {
+      return { ok: true, needsUpgrade: true };
+    }
+  }
+  return { ok: false, needsUpgrade: false };
 }
 
 export function validateEmail(v: string): string | null {
@@ -622,7 +860,7 @@ export function createUserBase(input: {
       profile: "public",
       showStats: true,
       showFollowLists: true,
-      defaultVisibility: "public",
+      defaultVisibility: "private",
     },
     settings: {
       theme: "system",
@@ -803,6 +1041,65 @@ export function computeLevel(total: number): LevelInfo {
   };
 }
 
+export const DAILY_XP_CAPS: Partial<Record<string, number>> = {
+  session: 100,
+  answer: 60,
+  solution: 120,
+  material: 60,
+};
+
+export function maxAllowedMinutesForMeasured(measuredSeconds: number): number {
+  const measuredMin = Math.max(1, Math.round(measuredSeconds / 60));
+  const margin = Math.max(5, Math.round(measuredMin * 0.1));
+  return Math.min(960, measuredMin + margin);
+}
+
+export function splitRecordByMidnight(
+  rec: StudyRecord,
+  startedAt: number,
+  endedAt: number,
+): Array<StudyRecord> {
+  if (endedAt <= startedAt || dayKey(startedAt) === dayKey(endedAt)) {
+    return [rec];
+  }
+  const segments: Array<{ start: number; end: number }> = [];
+  let cursor = startedAt;
+  while (cursor < endedAt && segments.length < 7) {
+    const nextMidnight = addDays(startOfDay(cursor), 1).getTime();
+    const segEnd = Math.min(endedAt, nextMidnight);
+    if (segEnd > cursor) {
+      segments.push({ start: cursor, end: segEnd });
+    }
+    cursor = segEnd;
+  }
+  if (segments.length <= 1) {
+    return [rec];
+  }
+  const totalSpan = segments.reduce((sum, s) => sum + (s.end - s.start), 0);
+  let remSec = rec.seconds;
+  let remQ = rec.questions;
+  const out: Array<StudyRecord> = [];
+  segments.forEach((seg, idx) => {
+    const isLast = idx === segments.length - 1;
+    const ratio = totalSpan > 0 ? (seg.end - seg.start) / totalSpan : 1 / segments.length;
+    const segSec = isLast ? Math.max(60, remSec) : Math.max(60, Math.round(rec.seconds * ratio));
+    const segQ = isLast ? Math.max(0, remQ) : Math.round(rec.questions * ratio);
+    remSec = Math.max(0, remSec - segSec);
+    remQ = Math.max(0, remQ - segQ);
+    const createdAt = isLast ? endedAt : seg.end - 1000;
+    out.push({
+      ...rec,
+      id: idx === 0 ? rec.id : uid("r"),
+      seconds: segSec,
+      questions: segQ,
+      createdAt,
+      likes: [],
+      comments: [],
+    });
+  });
+  return out;
+}
+
 export function grantXp(
   db: AprovaDb,
   userId: string,
@@ -810,12 +1107,29 @@ export function grantXp(
   xp: number,
   label: string,
   ref = "",
+  at = Date.now(),
 ): boolean {
   if (ref !== "" && db.xp.some((e) => e.userId === userId && e.ref === ref)) {
     return false;
   }
+  const cap = DAILY_XP_CAPS[type];
+  let award = xp;
+  if (cap !== undefined) {
+    const k = dayKey(at);
+    let usedToday = 0;
+    for (const e of db.xp) {
+      if (e.userId === userId && e.type === type && dayKey(e.at) === k) {
+        usedToday += e.xp;
+      }
+    }
+    const remaining = cap - usedToday;
+    if (remaining <= 0) {
+      return false;
+    }
+    award = Math.min(award, remaining);
+  }
   const before = computeLevel(totalXp(db, userId)).level;
-  addXp(db, userId, type, xp, label, ref);
+  addXp(db, userId, type, award, label, ref, at);
   const after = computeLevel(totalXp(db, userId));
   if (after.level > before) {
     pushNotify(
@@ -1004,14 +1318,17 @@ export function onRecordSaved(db: AprovaDb, rec: StudyRecord): number {
   ).length;
   let gained = 0;
   if (sessionsToday < 3) {
-    const x = 20 + Math.min(12, Math.floor(mins / 10)) + Math.min(10, Math.floor(rec.questions / 5));
-    if (grantXp(db, userId, "session", x, "Sessão de estudo registrada", `rec-${rec.id}`)) {
-      gained += x;
+    const rawXp = 20 + Math.min(12, Math.floor(mins / 10)) + Math.min(10, Math.floor(rec.questions / 5));
+    const x = rec.manual === true ? Math.max(5, Math.floor(rawXp * 0.5)) : rawXp;
+    const label = rec.manual === true ? "Sessão manual registrada" : "Sessão de estudo registrada";
+    const beforeXp = totalXp(db, userId);
+    if (grantXp(db, userId, "session", x, label, `rec-${rec.id}`, rec.createdAt)) {
+      gained += totalXp(db, userId) - beforeXp;
     }
   }
   const firstToday = recordsOf(db, userId).filter((r) => dayKey(r.createdAt) === key).length === 1;
   if (firstToday) {
-    if (grantXp(db, userId, "daily", 10, "Constância: estudou hoje", `daily-${key}`)) {
+    if (grantXp(db, userId, "daily", 10, "Constância: estudou hoje", `daily-${key}`, rec.createdAt)) {
       gained += 10;
     }
     const st = computeStreak(db, userId).current;
@@ -1025,6 +1342,7 @@ export function onRecordSaved(db: AprovaDb, rec: StudyRecord): number {
         bonus,
         `Sequência de ${String(st)} dias`,
         `streak-${String(st)}-${key}`,
+        rec.createdAt,
       )
     ) {
       gained += bonus;
@@ -1039,7 +1357,7 @@ export function onRecordSaved(db: AprovaDb, rec: StudyRecord): number {
   }
   const dayMins = rangeStats(db, userId, new Date(rec.createdAt), new Date(rec.createdAt)).sec / 60;
   const g = goalAt(user, key);
-  if (dayMins >= g.daily && grantXp(db, userId, "goal", 15, "Meta diária cumprida", `goal-d-${key}`)) {
+  if (dayMins >= g.daily && grantXp(db, userId, "goal", 15, "Meta diária cumprida", `goal-d-${key}`, rec.createdAt)) {
     gained += 15;
     pushNotify(db, userId, "system", "Meta diária cumprida! +15 XP.", "#inicio");
   }
@@ -1047,13 +1365,151 @@ export function onRecordSaved(db: AprovaDb, rec: StudyRecord): number {
   const weekMins = rangeStats(db, userId, ws, addDays(ws, 6)).sec / 60;
   if (
     weekMins >= g.weekly &&
-    grantXp(db, userId, "goal", 50, "Meta semanal cumprida", `goal-w-${dayKey(ws)}`)
+    grantXp(db, userId, "goal", 50, "Meta semanal cumprida", `goal-w-${dayKey(ws)}`, rec.createdAt)
   ) {
     gained += 50;
     pushNotify(db, userId, "system", "Meta semanal cumprida! +50 XP.", "#inicio");
   }
   checkAchievements(db, userId);
   return gained;
+}
+
+export function deleteStudyRecord(db: AprovaDb, recordId: string): boolean {
+  const rec = db.records.find((r) => r.id === recordId);
+  if (rec === undefined) {
+    return false;
+  }
+  const userId = rec.userId;
+  const key = dayKey(rec.createdAt);
+  const ws = weekStart(rec.createdAt);
+  const wk = dayKey(ws);
+  db.records = db.records.filter((r) => r.id !== recordId);
+  db.xp = db.xp.filter((e) => !(e.userId === userId && e.ref === `rec-${recordId}`));
+  const remainingToday = recordsOf(db, userId).filter((r) => dayKey(r.createdAt) === key);
+  if (remainingToday.length === 0) {
+    db.xp = db.xp.filter((e) => !(e.userId === userId && e.ref === `daily-${key}`));
+  }
+  const user = getUser(db, userId);
+  if (user !== undefined) {
+    const g = goalAt(user, key);
+    const dayMins = rangeStats(db, userId, new Date(rec.createdAt), new Date(rec.createdAt)).sec / 60;
+    if (dayMins < g.daily) {
+      db.xp = db.xp.filter((e) => !(e.userId === userId && e.ref === `goal-d-${key}`));
+    }
+    const weekMins = rangeStats(db, userId, ws, addDays(ws, 6)).sec / 60;
+    if (weekMins < g.weekly) {
+      db.xp = db.xp.filter((e) => !(e.userId === userId && e.ref === `goal-w-${wk}`));
+    }
+  }
+  return true;
+}
+
+export function deleteUserAccount(db: AprovaDb, userId: string): void {
+  db.users = db.users.filter((u) => u.id !== userId);
+  db.records = db.records.filter((r) => r.userId !== userId);
+  db.questions = db.questions.filter((q) => q.userId !== userId);
+  db.materials = db.materials.filter((m) => m.userId !== userId);
+  db.recs = db.recs.filter((r) => r.userId !== userId);
+  db.follows = db.follows.filter((x) => x.a !== userId && x.b !== userId);
+  db.followRequests = db.followRequests.filter((x) => x.from !== userId && x.to !== userId);
+  db.blocks = db.blocks.filter((x) => x.a !== userId && x.b !== userId);
+  db.mutes = db.mutes.filter((x) => x.a !== userId && x.b !== userId);
+  db.reports = db.reports.filter((x) => x.reporterId !== userId && x.targetUserId !== userId);
+  db.notifs = db.notifs.filter((n) => n.to !== userId && n.from !== userId);
+  db.xp = db.xp.filter((x) => x.userId !== userId);
+  db.claims = db.claims.filter((x) => x.uid !== userId);
+  for (const r of db.records) {
+    r.likes = r.likes.filter((x) => x !== userId);
+    r.comments = r.comments.filter((c) => c.userId !== userId);
+  }
+  for (const m of db.materials) {
+    m.saves = m.saves.filter((x) => x !== userId);
+  }
+  for (const q of db.questions) {
+    q.answers = q.answers.filter((a) => a.userId !== userId);
+    for (const a of q.answers) {
+      a.likes = a.likes.filter((x) => x !== userId);
+    }
+    if (q.solution !== null && !q.answers.some((a) => a.id === q.solution)) {
+      q.solution = null;
+    }
+  }
+}
+
+export function getLeagueTier(level: number): {
+  tier: LeagueTierId;
+  name: string;
+  minLevel: number;
+  maxLevel: number | null;
+} {
+  if (level <= 2) {
+    return { tier: "bronze", name: "Liga Bronze", minLevel: 1, maxLevel: 2 };
+  }
+  if (level <= 4) {
+    return { tier: "prata", name: "Liga Prata", minLevel: 3, maxLevel: 4 };
+  }
+  if (level <= 6) {
+    return { tier: "ouro", name: "Liga Ouro", minLevel: 5, maxLevel: 6 };
+  }
+  return { tier: "diamante", name: "Liga Diamante", minLevel: 7, maxLevel: null };
+}
+
+export function computeWeeklyLeague(
+  db: AprovaDb,
+  viewerId: string,
+  now: Date = new Date(),
+): LeagueStandings {
+  const viewerLevel = computeLevel(totalXp(db, viewerId)).level;
+  const info = getLeagueTier(viewerLevel);
+  const ws = weekStart(now);
+  const prevWs = addDays(ws, -7);
+  const wsMs = ws.getTime();
+  const prevWsMs = prevWs.getTime();
+
+  const eligible = db.users.filter((u) => {
+    if (u.id !== viewerId && (u.privacy.profile === "private" || isBlocked(db, viewerId, u.id))) {
+      return false;
+    }
+    const lv = computeLevel(totalXp(db, u.id)).level;
+    return getLeagueTier(lv).tier === info.tier;
+  });
+
+  const unsorted: Array<LeagueRow> = eligible.map((u) => {
+    const weeklyXp = totalXp(db, u.id, wsMs);
+    const prevWeeklyXp = totalXp(db, u.id, prevWsMs, wsMs);
+    const evolution = weeklyXp - prevWeeklyXp;
+    const streak = computeStreak(db, u.id).current;
+    const level = computeLevel(totalXp(db, u.id)).level;
+    return { user: u, weeklyXp, prevWeeklyXp, evolution, streak, level, zone: "stay" };
+  });
+
+  const sorted = unsorted.toSorted(
+    (a, b) => b.evolution - a.evolution || b.weeklyXp - a.weeklyXp || b.streak - a.streak,
+  );
+
+  const n = sorted.length;
+  const promoteCount = info.tier === "diamante" || n < 2 ? 0 : Math.max(1, Math.floor(n * 0.3));
+  const relegateCount = info.tier === "bronze" || n < 4 ? 0 : Math.max(1, Math.floor(n * 0.2));
+
+  const rows: Array<LeagueRow> = sorted.map((row, idx) => {
+    let zone: "promote" | "relegate" | "stay" = "stay";
+    if (idx < promoteCount) {
+      zone = "promote";
+    } else if (relegateCount > 0 && idx >= n - relegateCount) {
+      zone = "relegate";
+    }
+    return { ...row, zone };
+  });
+
+  const myRank = rows.findIndex((r) => r.user.id === viewerId);
+  return {
+    tier: info.tier,
+    name: info.name,
+    minLevel: info.minLevel,
+    maxLevel: info.maxLevel,
+    rows,
+    myRank,
+  };
 }
 
 const artCache = new Map<string, string>();

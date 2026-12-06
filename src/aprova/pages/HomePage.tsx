@@ -47,14 +47,24 @@ function hs(sec: number): string {
   return `${fmtHours(sec, 1)}h`;
 }
 
-function TrendBadge({ cur, prev }: { cur: number; prev: number }): ReactElement | null {
+function TrendBadge({
+  cur,
+  prev,
+  suffix = "",
+  title = "Em relação ao período anterior equivalente",
+}: {
+  cur: number;
+  prev: number;
+  suffix?: string;
+  title?: string;
+}): ReactElement | null {
   if (prev === 0) {
     return null;
   }
   const p = Math.round(((cur - prev) / prev) * 100);
   return (
-    <span className={p < 0 ? "trend down" : "trend"} title="Em relação ao período anterior equivalente">
-      {p < 0 ? "↓" : "↑"} {Math.abs(p)}%
+    <span className={p < 0 ? "trend down" : "trend"} title={title}>
+      {p < 0 ? "↓" : "↑"} {Math.abs(p)}%{suffix === "" ? "" : ` (${suffix})`}
     </span>
   );
 }
@@ -590,7 +600,13 @@ export function HomePage(): ReactElement {
           <div className="ico"><Icon name="clock" /></div>
           <div>
             <b className="num">{hs(tot.sec)}</b>
-            <span className="small muted">Total estudado</span> <TrendBadge cur={l30.sec} prev={p30.sec} />
+            <span className="small muted">Total estudado</span>{" "}
+            <TrendBadge
+              cur={l30.sec}
+              prev={p30.sec}
+              suffix="30d"
+              title="Tendência dos últimos 30 dias em relação aos 30 dias anteriores"
+            />
           </div>
         </div>
         <div className="card stat">
@@ -775,6 +791,10 @@ export function HomePage(): ReactElement {
             <span className="row" style={{ gap: 6 }}>
               <i className="sdot" style={{ background: "var(--primary)" }} />
               Resultado
+            </span>
+            <span className="row" style={{ gap: 6 }}>
+              <i className="sdot" style={{ background: "var(--ok)" }} />
+              Meta cumprida
             </span>
             <span className="row" style={{ gap: 6 }}>
               <i style={{ width: 16, height: 3, background: "var(--ink)", borderRadius: 2 }} />

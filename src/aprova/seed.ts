@@ -1,4 +1,5 @@
 import {
+  PBKDF2_ITERATIONS,
   addDays,
   addXp,
   checkAchievements,
@@ -281,6 +282,7 @@ export async function createSeedDb(): Promise<AprovaDb> {
     if (p.k === "lucas") {
       u.salt = "demo-salt";
       u.pw = demoHash;
+      u.pwIter = PBKDF2_ITERATIONS;
       u.goals = { dailyMin: 180, weeklyMin: 1260 };
       u.goalLog = [
         { from: dayKey(addDays(new Date(), -90)), daily: 120, weekly: 840 },

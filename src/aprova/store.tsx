@@ -10,8 +10,10 @@ import {
   emptyDb,
   getUser,
   isDomDark,
+  isValidDbShape,
   lsGetJson,
   lsSetJson,
+  normalizeDb,
   readAuthId,
   writeAuthId,
 } from "./core";
@@ -47,6 +49,8 @@ interface AprovaContextValue {
   dark: boolean;
   toasts: ReadonlyArray<ToastItem>;
   modal: ModalSpec | null;
+  corruptedBackup: string | null;
+  dismissCorruptedBackup: () => void;
   mutate: (fn: (db: AprovaDb) => void) => boolean;
   loginUser: (userId: string, remember?: boolean) => void;
   logout: () => void;
@@ -68,6 +72,7 @@ const VALID_ROUTES: ReadonlySet<string> = new Set<RouteName>([
   "entrar",
   "cadastro",
   "recuperar",
+  "privacidade",
   "inicio",
   "estudar",
   "comunidade",
@@ -120,6 +125,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   const [dark, setDark] = useState(false);
   const [toasts, setToasts] = useState<Array<ToastItem>>([]);
   const [modal, setModal] = useState<ModalSpec | null>(null);
+  const [corruptedBackup, setCorruptedBackup] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
 
   const toast = useCallback((msg: string, type: "ok" | "error" | "" = "") => {
@@ -196,10 +202,39 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   useEffect(() => {
     let active = true;
     const boot = async (): Promise<void> => {
-      let loaded = lsGetJson<AprovaDb | null>(DB_KEY, null);
+      let raw: string | null = null;
+      try {
+        raw = window.localStorage.getItem(DB_KEY);
+      } catch {
+        raw = null;
+      }
+      let loaded: AprovaDb | null = null;
+      if (raw !== null) {
+        try {
+          const parseUnknown: (text: string) => unknown = JSON.parse;
+          const parsed = parseUnknown(raw);
+          if (isValidDbShape(parsed)) {
+            loaded = normalizeDb(parsed);
+          } else {
+            throw new Error("Invalid DB shape");
+          }
+        } catch {
+          try {
+            window.localStorage.setItem(`aprova.db.corrupted.${String(Date.now())}`, raw);
+          } catch {
+            // ignore quota errors when saving backup
+          }
+          if (active) {
+            setCorruptedBackup(raw);
+          }
+          loaded = null;
+        }
+      }
       if (loaded === null) {
         loaded = await createSeedDb();
-        lsSetJson(DB_KEY, loaded);
+        if (raw === null) {
+          lsSetJson(DB_KEY, loaded);
+        }
       }
       if (!active) {
         return;
@@ -263,10 +298,15 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const mutate = useCallback(
     (fn: (draft: AprovaDb) => void): boolean => {
-      fn(db);
-      const ok = persistDb(db);
+      const next = structuredClone(db);
+      fn(next);
+      const ok = persistDb(next);
+      if (!ok) {
+        return false;
+      }
+      setDb(next);
       setVersion((v) => v + 1);
-      return ok;
+      return true;
     },
     [db, persistDb],
   );
@@ -323,12 +363,15 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
       if (me === undefined) {
         lsSetJson(THEME_KEY, mode);
       } else {
-        me.settings.theme = mode;
-        persistDb(db);
-        setVersion((v) => v + 1);
+        mutate((draft) => {
+          const u = getUser(draft, me.id);
+          if (u !== undefined) {
+            u.settings.theme = mode;
+          }
+        });
       }
     },
-    [db, me, persistDb],
+    [me, mutate],
   );
 
   const toggleTheme = useCallback(() => {
@@ -337,6 +380,10 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const bump = useCallback(() => {
     setVersion((v) => v + 1);
+  }, []);
+
+  const dismissCorruptedBackup = useCallback(() => {
+    setCorruptedBackup(null);
   }, []);
 
   return (
@@ -350,6 +397,8 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         dark,
         toasts,
         modal,
+        corruptedBackup,
+        dismissCorruptedBackup,
         mutate,
         loginUser,
         logout,
