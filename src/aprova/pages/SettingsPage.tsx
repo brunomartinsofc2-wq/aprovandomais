@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
 import { supabase } from "@/integrations/supabase/client";
+import { deleteMyAccount } from "@/lib/account.functions";
 
 import { syncCloudProfile, translateAuthError } from "../cloudAuth";
 import {
@@ -51,25 +53,83 @@ function DeleteAccountForm({
   closeModal: ReturnType<typeof useAprova>["closeModal"];
   logout: ReturnType<typeof useAprova>["logout"];
 }): ReactElement {
+  const deleteAccountFn = useServerFn(deleteMyAccount);
   const [pw, setPw] = useState("");
+  const [confirmText, setConfirmText] = useState("");
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!isCloudUser) {
+      return () => {
+        // noop
+      };
+    }
+    let active = true;
+    void (async () => {
+      const { data } = await supabase.auth.getUser();
+      const providers: unknown = data.user?.app_metadata["providers"];
+      if (active) {
+        setNeedsPassword(Array.isArray(providers) && providers.includes("email"));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isCloudUser]);
+
+  const removeCloudAccount = async (): Promise<boolean> => {
+    if (confirmText.trim().toUpperCase() !== "EXCLUIR") {
+      setErr("Digite EXCLUIR para confirmar.");
+      return false;
+    }
+    if (needsPassword) {
+      if (pw === "") {
+        setErr("Informe sua senha para confirmar.");
+        return false;
+      }
+      const { error: signInErr } = await supabase.auth.signInWithPassword({
+        email: user.email,
+        password: pw,
+      });
+      if (signInErr !== null) {
+        setErr("Senha incorreta.");
+        return false;
+      }
+    }
+    try {
+      await deleteAccountFn();
+    } catch {
+      setErr("Não foi possível excluir a conta agora. Tente novamente em instantes.");
+      return false;
+    }
+    return true;
+  };
+
   return (
     <form
       className="stack"
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy) {
+          return;
+        }
         void (async () => {
+          setBusy(true);
+          setErr("");
           if (isCloudUser) {
-            if (pw.trim().toUpperCase() !== "EXCLUIR") {
-              setErr("Digite EXCLUIR para confirmar.");
+            const removed = await removeCloudAccount();
+            if (!removed) {
+              setBusy(false);
               return;
             }
-            await supabase.from("profiles").delete().eq("id", user.id);
           } else {
             const check = await verifyPassword(pw, user);
             if (!check.ok) {
               setErr("Senha incorreta.");
+              setBusy(false);
               return;
             }
           }
@@ -84,27 +144,48 @@ function DeleteAccountForm({
         })();
       }}
     >
-      <div className="note">Esta ação é permanente.</div>
-      <div className={err === "" ? "field" : "field bad"}>
-        <label htmlFor="f-del-pw">
-          {isCloudUser ? "Digite EXCLUIR para confirmar" : "Confirme sua senha"}
-        </label>
-        <input
-          className="input"
-          id="f-del-pw"
-          type={isCloudUser ? "text" : "password"}
-          autoComplete={isCloudUser ? "off" : "current-password"}
-          placeholder={isCloudUser ? "EXCLUIR" : ""}
-          value={pw}
-          onChange={(e) => {
-            setPw(e.target.value);
-          }}
-        />
-        {err === "" ? null : <div className="err" role="alert">{err}</div>}
+      <div className="note">
+        Esta ação é permanente: sua conta e seu login são removidos e não podem ser recuperados.
       </div>
+      {isCloudUser ? (
+        <div className="field">
+          <label htmlFor="f-del-confirm">Digite EXCLUIR para confirmar</label>
+          <input
+            className="input"
+            id="f-del-confirm"
+            type="text"
+            autoComplete="off"
+            placeholder="EXCLUIR"
+            value={confirmText}
+            onChange={(e) => {
+              setConfirmText(e.target.value);
+            }}
+          />
+        </div>
+      ) : null}
+      {!isCloudUser || needsPassword ? (
+        <div className={err === "" ? "field" : "field bad"}>
+          <label htmlFor="f-del-pw">Confirme sua senha</label>
+          <input
+            className="input"
+            id="f-del-pw"
+            type="password"
+            autoComplete="current-password"
+            value={pw}
+            onChange={(e) => {
+              setPw(e.target.value);
+            }}
+          />
+        </div>
+      ) : null}
+      {err === "" ? null : (
+        <div className="err" role="alert">
+          {err}
+        </div>
+      )}
       <div className="modal-f">
-        <button className="btn danger" type="submit">
-          Excluir definitivamente
+        <button className="btn danger" type="submit" disabled={busy}>
+          {busy ? "Excluindo..." : "Excluir definitivamente"}
         </button>
       </div>
     </form>

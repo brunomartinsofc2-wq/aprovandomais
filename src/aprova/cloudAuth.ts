@@ -5,7 +5,7 @@ import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json, Tables } from "@/integrations/supabase/types";
 
-import { SUBJECTS, createUserBase } from "./core";
+import { SUBJECTS, createUserBase, lsGetJson, lsSetJson } from "./core";
 import type {
   SubjectId,
   User,
@@ -56,6 +56,34 @@ const settingsSchema = z.object({
 const metaNameSchema = z.object({
   name: z.string().trim().min(1),
 });
+
+const metaUsernameSchema = z.object({
+  username: z.string(),
+});
+
+const USERNAME_NOTICE_PREFIX = "aprova.usernameNotice.";
+
+// The database trigger appends a suffix (`maria_ab12c`) when the username typed at
+// signup is already taken. Returns a one-time message telling the user, or null.
+export function usernameChangeNotice(authUser: SupabaseUser, profile: User): string | null {
+  const meta = metaUsernameSchema.safeParse(authUser.user_metadata);
+  if (!meta.success) {
+    return null;
+  }
+  const requested = meta.data.username.trim().toLowerCase();
+  if (requested === "" || requested === profile.username) {
+    return null;
+  }
+  if (!profile.username.startsWith(`${requested.slice(0, 14)}_`)) {
+    return null;
+  }
+  const key = `${USERNAME_NOTICE_PREFIX}${authUser.id}`;
+  if (lsGetJson<boolean>(key, false)) {
+    return null;
+  }
+  lsSetJson(key, true);
+  return `O usuário @${requested} já estava em uso. Seu usuário ficou @${profile.username}; você pode trocar em Configurações.`;
+}
 
 function isSubjectId(value: string): value is SubjectId {
   return SUBJECTS.some((s) => s.id === value);

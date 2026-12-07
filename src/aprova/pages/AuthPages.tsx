@@ -147,6 +147,9 @@ function AuthFrame({ children }: { children: ReactNode }): ReactElement {
   );
 }
 
+// The demo account is for local development and previews only; real users sign in with e-mail or OAuth.
+const SHOW_DEMO = import.meta.env.DEV || import.meta.env["VITE_ENABLE_DEMO"] === "true";
+
 export function LoginPage(): ReactElement {
   const { db, mutate, loginUser, toast } = useAprova();
   const [id, setId] = useState("");
@@ -296,6 +299,7 @@ export function LoginPage(): ReactElement {
             Não tem uma conta? <a className="link" href="#cadastro">Cadastre-se</a>
           </p>
         </form>
+        {SHOW_DEMO ? (
         <div className="auth-demo-bar">
           <button
             className="auth-demo-link"
@@ -311,6 +315,7 @@ export function LoginPage(): ReactElement {
           </button>
           <span className="auth-demo-creds">Modo demonstração local</span>
         </div>
+        ) : null}
       </div>
     </AuthFrame>
   );

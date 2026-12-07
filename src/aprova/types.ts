@@ -39,6 +39,7 @@ export type RouteName =
   | "inicio"
   | "estudar"
   | "comunidade"
+  | "mensagens"
   | "post"
   | "duvidas"
   | "duvida"

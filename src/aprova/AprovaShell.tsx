@@ -17,9 +17,11 @@ import {
   totalXp,
 } from "./core";
 import { AprovaLogo, Icon, UserAvatar } from "./icons";
+import { MESSAGES_CHANGED_EVENT, countUnread, subscribeToMessages } from "./messagesApi";
 import { LoginPage, RecoverPage, SignupPage } from "./pages/AuthPages";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
+import { MessagesPage } from "./pages/MessagesPage";
 import { PrivacyPage } from "./pages/PrivacyPage";
 import { QaDetailPage, QaListPage } from "./pages/QaPages";
 import { RankingPage } from "./pages/RankingPage";
@@ -33,6 +35,7 @@ const NAV_ITEMS: ReadonlyArray<readonly [RouteName, string, string]> = [
   ["inicio", "Início", "home"],
   ["estudar", "Estudar", "timer"],
   ["comunidade", "Comunidade", "users"],
+  ["mensagens", "Mensagens", "mail"],
   ["duvidas", "Dúvidas", "help"],
   ["biblioteca", "Biblioteca", "book"],
   ["ranking", "Ranking", "trophy"],
@@ -48,6 +51,7 @@ const ROUTE_TITLES: Record<RouteName, string> = {
   inicio: "Início",
   estudar: "Central de estudos",
   comunidade: "Comunidade",
+  mensagens: "Mensagens",
   post: "Publicação",
   duvidas: "Dúvidas",
   duvida: "Detalhes da dúvida",
@@ -76,6 +80,7 @@ function AprovaInner(): ReactElement {
     ready,
     db,
     me,
+    isCloudUser,
     route,
     query,
     dark,
@@ -94,10 +99,52 @@ function AprovaInner(): ReactElement {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [timerPillText, setTimerPillText] = useState("");
   const [routeAnnouncement, setRouteAnnouncement] = useState("");
+  const [unreadMsgs, setUnreadMsgs] = useState(0);
+  const cloudMeId = isCloudUser && me !== undefined ? me.id : null;
+
+  useEffect(() => {
+    if (cloudMeId === null) {
+      setUnreadMsgs(0);
+      return () => {
+        // noop
+      };
+    }
+    let active = true;
+    const update = (): void => {
+      void (async () => {
+        const n = await countUnread(cloudMeId);
+        if (active) {
+          setUnreadMsgs(n);
+        }
+      })();
+    };
+    update();
+    const unsubscribe = subscribeToMessages(cloudMeId, "nav", update);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        update();
+      }
+    }, 30_000);
+    window.addEventListener(MESSAGES_CHANGED_EVENT, update);
+    return () => {
+      active = false;
+      unsubscribe();
+      window.clearInterval(timer);
+      window.removeEventListener(MESSAGES_CHANGED_EVENT, update);
+    };
+  }, [cloudMeId]);
 
   useEffect(() => {
     setSearchText(query);
   }, [query]);
+
+  const baseTitle = route.name === null ? "APROVA" : `${ROUTE_TITLES[route.name]} · APROVA`;
+
+  useEffect(() => {
+    if (me === undefined) {
+      document.title = baseTitle;
+    }
+  }, [me, baseTitle]);
 
   useEffect(() => {
     if (!ready) {
@@ -158,11 +205,11 @@ function AprovaInner(): ReactElement {
       const snap = getTimerSnapshot(me.id);
       if (blinkMsg !== "" && document.hidden) {
         blinkToggle = !blinkToggle;
-        document.title = blinkToggle ? `⏰ ${blinkMsg}` : "APROVA";
+        document.title = blinkToggle ? `⏰ ${blinkMsg}` : baseTitle;
       } else if (snap !== null && !snap.paused) {
         document.title = `${fmtClock(snap.shown)} · Aprova`;
       } else {
-        document.title = "APROVA";
+        document.title = baseTitle;
       }
       if (snap === null || route.name === "estudar") {
         setTimerPillText("");
@@ -176,7 +223,7 @@ function AprovaInner(): ReactElement {
       clearInterval(id);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [me, route.name, toast]);
+  }, [me, route.name, toast, baseTitle]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent): void => {
@@ -248,6 +295,9 @@ function AprovaInner(): ReactElement {
     if (activeRoute === "comunidade") {
       return <CommunityPage />;
     }
+    if (activeRoute === "mensagens") {
+      return <MessagesPage arg={route.arg} />;
+    }
     if (activeRoute === "post") {
       return <PostDetailPage arg={route.arg} />;
     }
@@ -290,6 +340,11 @@ function AprovaInner(): ReactElement {
             <a key={id} href={`#${id}`} aria-current={navCurrent === id ? "page" : undefined}>
               <Icon name={ic} />
               <span>{label}</span>
+              {id === "mensagens" && unreadMsgs > 0 ? (
+                <span className="nav-badge" aria-label={`${String(unreadMsgs)} mensagens não lidas`}>
+                  {unreadMsgs > 99 ? "99+" : unreadMsgs}
+                </span>
+              ) : null}
             </a>
           ))}
         </nav>
@@ -589,7 +644,7 @@ function AprovaInner(): ReactElement {
             setSheetOpen(true);
           }}
         >
-          <Icon name="menu" /><span>Mais</span>
+          <Icon name="menu" /><span>Mais{unreadMsgs > 0 ? " •" : ""}</span>
         </button>
       </nav>
 
@@ -604,6 +659,7 @@ function AprovaInner(): ReactElement {
         >
           <div className="sheet" role="dialog" aria-label="Mais opções">
             {([
+              ["mensagens", "Mensagens", "mail"],
               ["biblioteca", "Biblioteca", "book"],
               ["ranking", "Ranking", "trophy"],
               ["perfil", "Meu perfil", "user"],

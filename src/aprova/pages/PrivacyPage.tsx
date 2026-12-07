@@ -31,7 +31,10 @@ export function PrivacyPage(): ReactElement {
       <section className="card stack">
         <h2><Icon name="shield" /> 1. Armazenamento e privacidade</h2>
         <p>
-          Nesta versão do APROVA, sua conta, sessões de estudo, fotos, dúvidas e materiais ficam salvos localmente no navegador deste dispositivo. Não enviamos seus dados a terceiros.
+          Para criar e proteger sua conta, guardamos na nuvem (Lovable Cloud) seu e-mail, nome, nome de usuário, bio, foto de perfil, metas, data da prova e preferências. Se você entrar com Google, recebemos também o nome e o e-mail da sua conta Google. Sessões de estudo, publicações, dúvidas, materiais e fotos ficam salvos apenas no navegador deste dispositivo. Não vendemos seus dados.
+        </p>
+        <p>
+          <b>Mensagens:</b> as mensagens entre perfis, os vínculos de seguir e os bloqueios usados por elas ficam guardados na nuvem para chegarem à outra pessoa em qualquer dispositivo. Só quem se segue mutuamente troca mensagens, e quem enviou pode apagar as próprias mensagens. Ao excluir sua conta, suas mensagens, vínculos e bloqueios são removidos.
         </p>
         <p>
           Novos registros de estudo começam como <b>privados por padrão</b>. Você decide individualmente o que publicar no seu perfil e pode alterar a visibilidade do perfil entre <b>Todos</b>, <b>Só seguidores</b> (com aprovação de pedidos) ou <b>Só eu</b>.
@@ -43,7 +46,7 @@ export function PrivacyPage(): ReactElement {
         <ul style={{ paddingLeft: 20, margin: 0, display: "grid", gap: 6 }}>
           <li>Exportar uma cópia dos seus dados em JSON a qualquer momento em Configurações.</li>
           <li>Editar ou excluir qualquer registro, dúvida, comentário ou material que você criou.</li>
-          <li>Excluir sua conta definitivamente, removendo perfil, registros, curtidas, respostas e salvamentos.</li>
+          <li>Excluir sua conta definitivamente em Configurações, removendo seu login, perfil na nuvem e os dados salvos neste dispositivo (registros, curtidas, respostas e salvamentos).</li>
         </ul>
       </section>
 
@@ -60,7 +63,7 @@ export function PrivacyPage(): ReactElement {
       <section className="card stack">
         <h2><Icon name="info" /> 4. Limitações atuais</h2>
         <p className="muted">
-          Como o armazenamento é local no navegador, limpar os dados do site apaga suas contas neste aparelho e não há sincronização entre dispositivos. A recuperação de senha funciona em modo demonstração local até a ativação de contas na nuvem.
+          Sessões de estudo, publicações e fotos ainda não são sincronizadas entre dispositivos: limpar os dados do site apaga esse conteúdo neste aparelho, e a comunidade e o ranking mostram apenas dados deste navegador. Seu login e perfil são guardados na nuvem, e a recuperação de senha é feita por e-mail.
         </p>
       </section>
     </div>

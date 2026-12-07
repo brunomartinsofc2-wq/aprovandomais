@@ -1,7 +1,5 @@
 # Aprovandomais
 
-/skill:migrate-external-project Source: code archive. Migrate the attached project into Lovable.
-
 This project was built with [Lovable](https://lovable.dev).
 
 **Live app**: https://aprovandomais.lovable.app

@@ -5,7 +5,12 @@ import type { ReactElement, ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
 import { audioEngine } from "./audio";
-import { fetchCloudUserProfile, subscribeAuthEvent, syncCloudProfile } from "./cloudAuth";
+import {
+  fetchCloudUserProfile,
+  subscribeAuthEvent,
+  syncCloudProfile,
+  usernameChangeNotice,
+} from "./cloudAuth";
 import {
   DB_KEY,
   THEME_KEY,
@@ -80,6 +85,7 @@ const VALID_ROUTES: ReadonlySet<string> = new Set<RouteName>([
   "inicio",
   "estudar",
   "comunidade",
+  "mensagens",
   "post",
   "duvidas",
   "duvida",
@@ -267,6 +273,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
       const savedTheme = lsGetJson<ThemeMode>(THEME_KEY, "system");
       let currentUser: User | undefined;
       let activeCloudId: string | null = null;
+      let notice: string | null = null;
 
       const { data: authData } = await supabase.auth.getUser();
       if (!active) {
@@ -289,6 +296,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
           lsSetJson(DB_KEY, loaded);
           currentUser = cloudProfile;
           activeCloudId = cloudProfile.id;
+          notice = usernameChangeNotice(authData.user, cloudProfile);
         }
       }
 
@@ -304,12 +312,15 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         // ignore
       }
       setReady(true);
+      if (notice !== null) {
+        toast(notice, "ok");
+      }
     };
     void boot();
     return () => {
       active = false;
     };
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     return subscribeAuthEvent((event) => {
@@ -328,6 +339,10 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
           const cloudProfile = await fetchCloudUserProfile(authData.user, existing);
           if (cloudProfile === null) {
             return;
+          }
+          const notice = usernameChangeNotice(authData.user, cloudProfile);
+          if (notice !== null) {
+            toast(notice, "ok");
           }
           setDb((prev) => {
             const next = structuredClone(prev);
@@ -352,7 +367,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         })();
       }
     });
-  }, [cloudUserId, db]);
+  }, [cloudUserId, db, toast]);
 
   useEffect(() => {
     const onHash = (): void => {
