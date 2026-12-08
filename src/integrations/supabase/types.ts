@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_data: {
+        Row: {
+          payload: NonNullable<Json>
+          revision: number
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          payload?: NonNullable<Json>
+          revision?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          payload?: NonNullable<Json>
+          revision?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "account_data_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       blocks: {
         Row: {
           blocked_id: string
@@ -193,6 +223,10 @@ export type Database = {
           name: string
           username: string
         }[]
+      }
+      save_account_data: {
+        Args: { p_payload: Json; p_revision: number }
+        Returns: number
       }
       search_profiles: {
         Args: { q: string }

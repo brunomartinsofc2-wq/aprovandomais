@@ -15,6 +15,13 @@
       "when": 1796607001837,
       "tag": "0001_add_messages_follows_blocks",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796693935839,
+      "tag": "0002_private_account_data",
+      "breakpoints": true
     }
   ]
 }
