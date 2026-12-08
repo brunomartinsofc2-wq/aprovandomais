@@ -99,22 +99,32 @@ export function tickTimer(userId: string, onAnnounce: (msg: string) => void): vo
     let cur = t.phaseMs + (now - t.resumedAt);
     let dur = phaseDuration(t);
     let guard = 0;
+    let lastMsg = "";
+    let steps = 0;
     while (cur >= dur && guard < 50) {
       guard += 1;
+      steps += 1;
       if (t.phase === "focus") {
         t.studiedMs += dur;
         t.phase = "break";
-        onAnnounce(`Foco concluído! Descanse ${String(Math.round(phaseDuration(t) / 60_000))} min.`);
+        lastMsg = `Foco concluído! Descanse ${String(Math.round(phaseDuration(t) / 60_000))} min.`;
       } else {
         t.cycle += 1;
         t.phase = "focus";
-        onAnnounce("Descanso acabou. Hora de voltar ao foco.");
+        lastMsg = "Descanso acabou. Hora de voltar ao foco.";
       }
       cur -= dur;
       t.phaseMs = cur;
       t.resumedAt = now;
       dur = phaseDuration(t);
       changed = true;
+    }
+    if (lastMsg !== "") {
+      onAnnounce(
+        steps > 1
+          ? `O Pomodoro avançou ${String(steps)} etapas enquanto a aba estava em segundo plano.`
+          : lastMsg,
+      );
     }
   }
   if (t.resumedAt !== null && now - t.lastBeat > 3000) {
@@ -759,7 +769,12 @@ export function StudyPage(): ReactElement {
   if (snap !== null) {
     const { t } = snap;
     const brk = t.phase === "break";
-    const progress = t.mode === "free" ? (snap.studied % 3_600_000) / 3_600_000 : snap.cur / snap.dur;
+    const progress =
+      t.mode === "free"
+        ? (snap.studied % 3_600_000) / 3_600_000
+        : snap.dur > 0 && Number.isFinite(snap.dur)
+          ? Math.min(1, snap.cur / snap.dur)
+          : 0;
     const offset = (RING_C * (1 - Math.min(1, progress))).toFixed(1);
 
     const updateTimer = (fn: (cur: TimerState) => TimerState | null): void => {
@@ -943,11 +958,11 @@ export function StudyPage(): ReactElement {
   const todayKey = dayKey();
   const dayMin = (dayMap(db, me.id).get(todayKey)?.sec ?? 0) / 60;
   const g = goalAt(me, todayKey);
-  const pct = Math.min(100, Math.round((dayMin / g.daily) * 100));
+  const pct = g.daily > 0 ? Math.min(100, Math.round((dayMin / g.daily) * 100)) : 0;
   const pom = cfg.mode !== "free";
   const modes: ReadonlyArray<readonly [StudyMode, string, string]> = [
     ["free", "Livre", "Cronômetro que conta para cima, sem pausas programadas."],
-    ["pomodoro", "Pomodoro", "Ciclos de foco e descanso, com pausa longa a cada 4 ciclos."],
+    ["pomodoro", "Pomodoro", `Ciclos de foco e descanso, com pausa longa a cada ${String(Math.max(2, cfg.cycles))} ciclos.`],
     ["custom", "Personalizado", "Você define o tempo de foco e de descanso."],
   ];
 

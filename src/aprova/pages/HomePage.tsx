@@ -295,7 +295,13 @@ export function HomePage(): ReactElement {
   const ms = monthStart(now);
   const mo = rangeStats(db, uid, ms, now);
   const pms = new Date(ms.getFullYear(), ms.getMonth() - 1, 1);
-  const pmo = rangeStats(db, uid, pms, new Date(pms.getFullYear(), pms.getMonth(), now.getDate()));
+  const prevMonthLastDay = new Date(ms.getFullYear(), ms.getMonth(), 0).getDate();
+  const pmo = rangeStats(
+    db,
+    uid,
+    pms,
+    new Date(pms.getFullYear(), pms.getMonth(), Math.min(now.getDate(), prevMonthLastDay)),
+  );
   const l30 = rangeStats(db, uid, addDays(now, -29), now);
   const p30 = rangeStats(db, uid, addDays(now, -59), addDays(now, -30));
 
@@ -305,8 +311,8 @@ export function HomePage(): ReactElement {
   const dmap = dayMap(db, uid);
   const todayMin = (dmap.get(key)?.sec ?? 0) / 60;
   const weekMin = wk.sec / 60;
-  const dailyPct = Math.min(100, Math.round((todayMin / g.daily) * 100));
-  const weeklyPct = Math.min(100, Math.round((weekMin / g.weekly) * 100));
+  const dailyPct = g.daily > 0 ? Math.min(100, Math.round((todayMin / g.daily) * 100)) : 0;
+  const weeklyPct = g.weekly > 0 ? Math.min(100, Math.round((weekMin / g.weekly) * 100)) : 0;
   const userRecs = recordsOf(db, uid);
   const hasDemo = userRecs.some((r) => r.demo);
   const lastRecs = [...userRecs].toSorted((a, b) => b.createdAt - a.createdAt).slice(0, 3);
@@ -348,7 +354,7 @@ export function HomePage(): ReactElement {
             title: `Semana de ${dm(w)}`,
             lines: [
               `${fmtDur(sec)} de ${fmtDur(goalSec)}`,
-              sec >= goalSec ? "Meta cumprida" : `${String(Math.round((sec / goalSec) * 100))}% da meta`,
+              sec >= goalSec || goalSec <= 0 ? "Meta cumprida" : `${String(Math.round((sec / goalSec) * 100))}% da meta`,
             ],
           };
         })

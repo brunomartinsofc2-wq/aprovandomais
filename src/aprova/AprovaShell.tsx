@@ -29,6 +29,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { CommunityPage, PostDetailPage, ProfilePage, SearchPage } from "./pages/SocialPages";
 import { StudyPage, getTimerSnapshot, tickTimer } from "./pages/StudyPage";
 import { AprovaProvider, useAprova } from "./store";
+import { openSupportModal } from "./support";
 import type { RouteName } from "./types";
 
 const NAV_ITEMS: ReadonlyArray<readonly [RouteName, string, string]> = [
@@ -92,6 +93,7 @@ function AprovaInner(): ReactElement {
     toggleTheme,
     logout,
     toast,
+    openModal,
   } = useAprova();
   const [searchText, setSearchText] = useState(query);
   const [bellOpen, setBellOpen] = useState(false);
@@ -137,6 +139,27 @@ function AprovaInner(): ReactElement {
   useEffect(() => {
     setSearchText(query);
   }, [query]);
+
+  useEffect(() => {
+    setSheetOpen(false);
+    setBellOpen(false);
+    setUserMenuOpen(false);
+  }, [route.name, route.arg]);
+
+  useEffect(() => {
+    if (!sheetOpen) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        setSheetOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [sheetOpen]);
 
   const baseTitle = route.name === null ? "APROVA" : `${ROUTE_TITLES[route.name]} · APROVA`;
 
@@ -251,7 +274,7 @@ function AprovaInner(): ReactElement {
           display: "grid",
           placeItems: "center",
           minHeight: "60vh",
-          color: "#1B33D1",
+          color: "var(--ink)",
           fontWeight: 700,
           fontFamily: "system-ui",
         }}
@@ -609,6 +632,16 @@ function AprovaInner(): ReactElement {
                     className="item"
                     onClick={() => {
                       setUserMenuOpen(false);
+                      openSupportModal(openModal);
+                    }}
+                  >
+                    <Icon name="heart" /> Apoiar
+                  </button>
+                  <button
+                    type="button"
+                    className="item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
                       logout();
                     }}
                   >
@@ -657,7 +690,7 @@ function AprovaInner(): ReactElement {
             }
           }}
         >
-          <div className="sheet" role="dialog" aria-label="Mais opções">
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="Mais opções">
             {([
               ["mensagens", "Mensagens", "mail"],
               ["biblioteca", "Biblioteca", "book"],
@@ -683,6 +716,15 @@ function AprovaInner(): ReactElement {
               }}
             >
               <Icon name="moon" /> Alternar tema
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSheetOpen(false);
+                openSupportModal(openModal);
+              }}
+            >
+              <Icon name="heart" /> Apoiar o APROVA
             </button>
             <button
               type="button"

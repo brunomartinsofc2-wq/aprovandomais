@@ -370,6 +370,20 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   }, [cloudUserId, db, toast]);
 
   useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (): void => {
+      if (document.documentElement.dataset["themeMode"] === "system") {
+        document.documentElement.dataset["theme"] = media.matches ? "dark" : "light";
+        setDark(media.matches);
+      }
+    };
+    media.addEventListener("change", onChange);
+    return () => {
+      media.removeEventListener("change", onChange);
+    };
+  }, []);
+
+  useEffect(() => {
     const onHash = (): void => {
       setRoute(parseHashRoute(window.location.hash));
       setModal(null);

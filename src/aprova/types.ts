@@ -120,6 +120,8 @@ export interface User {
   enemName: string;
   privacy: UserPrivacy;
   settings: UserSettings;
+  /** Selo de agradecimento, marcado pela própria pessoa depois de um PIX. O app não confirma o pagamento. */
+  supporter?: boolean;
   salt?: string;
   pw?: string;
   pwIter?: number;

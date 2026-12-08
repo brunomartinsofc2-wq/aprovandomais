@@ -656,7 +656,7 @@ export function toggleFollowEdge(db: AprovaDb, a: string, b: string): FollowActi
         b,
         "follow_request",
         `${actor.name} pediu para seguir você.`,
-        "#perfil",
+        profileHref(actor),
         a,
       );
     }
@@ -1651,11 +1651,12 @@ export function exportUserData(db: AprovaDb, userId: string): ExportedUserData {
 
 export function applyDomTheme(mode: ThemeMode): void {
   const root = document.documentElement;
-  if (mode === "light" || mode === "dark") {
-    root.dataset["theme"] = mode;
-  } else {
-    delete root.dataset["theme"];
-  }
+  const resolved =
+    mode === "dark" || (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+      ? "dark"
+      : "light";
+  root.dataset["theme"] = resolved;
+  root.dataset["themeMode"] = mode;
   lsSetJson(THEME_KEY, mode);
 }
 

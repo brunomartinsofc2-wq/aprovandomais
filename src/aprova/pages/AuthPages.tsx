@@ -172,40 +172,49 @@ export function LoginPage(): ReactElement {
     }
     setBusy(true);
     setError("");
-    const { error: signInErr } = await supabase.auth.signInWithPassword({
-      email: cleanEmail,
-      password: rawPw,
-    });
-    setBusy(false);
-    if (signInErr !== null) {
-      setError(translateAuthError(signInErr.message));
+    try {
+      const { error: signInErr } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: rawPw,
+      });
+      if (signInErr !== null) {
+        setError(translateAuthError(signInErr.message));
+      }
+    } catch {
+      setError("Não foi possível entrar agora. Tente de novo.");
+    } finally {
+      setBusy(false);
     }
   };
 
   const doDemoLogin = async (): Promise<void> => {
     setBusy(true);
     setError("");
-    const user = db.users.find((u) => u.email === "demo@aprova.app");
-    if (user !== undefined && user.salt !== undefined && user.pw !== undefined) {
-      const check = await verifyPassword("aprova123", user);
-      if (check.ok) {
-        if (check.needsUpgrade) {
-          const upgraded = await hashPassword("aprova123", user.salt, PBKDF2_ITERATIONS);
-          mutate((draft) => {
-            const target = getUser(draft, user.id);
-            if (target !== undefined) {
-              target.pw = upgraded;
-              target.pwIter = PBKDF2_ITERATIONS;
-            }
-          });
+    try {
+      const user = db.users.find((u) => u.email === "demo@aprova.app");
+      if (user !== undefined && user.salt !== undefined && user.pw !== undefined) {
+        const check = await verifyPassword("aprova123", user);
+        if (check.ok) {
+          if (check.needsUpgrade) {
+            const upgraded = await hashPassword("aprova123", user.salt, PBKDF2_ITERATIONS);
+            mutate((draft) => {
+              const target = getUser(draft, user.id);
+              if (target !== undefined) {
+                target.pw = upgraded;
+                target.pwIter = PBKDF2_ITERATIONS;
+              }
+            });
+          }
+          loginUser(user.id, remember);
+          return;
         }
-        setBusy(false);
-        loginUser(user.id, remember);
-        return;
       }
+      toast("Erro ao entrar na conta de demonstração.", "error");
+    } catch {
+      toast("Erro ao entrar na conta de demonstração.", "error");
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
-    toast("Erro ao entrar na conta de demonstração.", "error");
   };
 
   return (
@@ -311,7 +320,7 @@ export function LoginPage(): ReactElement {
               });
             }}
           >
-            <Icon name="zap" /> Entrar na conta demo
+            <Icon name="zap" /> {busy ? "Entrando..." : "Entrar na conta demo"}
           </button>
           <span className="auth-demo-creds">Modo demonstração local</span>
         </div>
@@ -366,33 +375,38 @@ export function SignupPage(): ReactElement {
       return;
     }
     setBusy(true);
-    const { data, error: signUpErr } = await supabase.auth.signUp({
-      email: cleanEmail,
-      password,
-      options: {
-        emailRedirectTo: window.location.origin,
-        data: {
-          name: name.trim(),
-          username: cleanUser,
+    try {
+      const { data, error: signUpErr } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: {
+            name: name.trim(),
+            username: cleanUser,
+          },
         },
-      },
-    });
-    setBusy(false);
-    if (signUpErr !== null) {
-      setFormError(translateAuthError(signUpErr.message));
-      return;
+      });
+      if (signUpErr !== null) {
+        setFormError(translateAuthError(signUpErr.message));
+        return;
+      }
+      if (data.user !== null && data.user.identities !== undefined && data.user.identities.length === 0) {
+        setFormError(
+          "Já existe uma conta com este e-mail. Entre com Google/Lovable ou use \"Esqueceu sua senha?\" na tela de login.",
+        );
+        return;
+      }
+      if (data.session === null) {
+        setPendingEmail(cleanEmail);
+        return;
+      }
+      toast("Conta criada! Defina a data da sua prova no painel.", "ok");
+    } catch {
+      setFormError("Não foi possível criar a conta agora. Tente de novo.");
+    } finally {
+      setBusy(false);
     }
-    if (data.user !== null && data.user.identities !== undefined && data.user.identities.length === 0) {
-      setFormError(
-        "Já existe uma conta com este e-mail. Entre com Google/Lovable ou use \"Esqueceu sua senha?\" na tela de login.",
-      );
-      return;
-    }
-    if (data.session === null) {
-      setPendingEmail(cleanEmail);
-      return;
-    }
-    toast("Conta criada! Defina a data da sua prova no painel.", "ok");
   };
 
   if (pendingEmail !== null) {

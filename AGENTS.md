@@ -29,6 +29,11 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 
+## Imported app updates
+
+- Preserve Lovable Cloud authentication, generated clients, and runtime configuration when applying external source updates; external workspaces may contain incompatible service adapters.
+- Generate static PIX QR codes with qrcode.react and keep self-declared supporter badges local; the app does not verify payments or grant paid privileges.
+
 ## Linting
 
 The `lint` script runs ESLint, then Oxlint with the strict rule set in

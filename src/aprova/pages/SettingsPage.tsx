@@ -24,6 +24,7 @@ import {
 } from "../core";
 import { Icon } from "../icons";
 import { useAprova } from "../store";
+import { openSupportModal } from "../support";
 import type { ThemeMode } from "../types";
 import { openExamDateModal } from "./HomePage";
 import { openPrivacyModal } from "./SocialPages";
@@ -203,6 +204,7 @@ export function SettingsPage(): ReactElement {
   const [nextPw, setNextPw] = useState("");
   const [confPw, setConfPw] = useState("");
   const [pwErrs, setPwErrs] = useState<PasswordErrors>({});
+  const [pwBusy, setPwBusy] = useState(false);
 
   const [nSocial, setNSocial] = useState(me?.settings.notif.social !== false);
   const [nAnswers, setNAnswers] = useState(me?.settings.notif.answers !== false);
@@ -284,35 +286,42 @@ export function SettingsPage(): ReactElement {
     if (errs.current !== undefined || errs.next !== undefined || errs.confirm !== undefined) {
       return;
     }
-    if (isCloudUser) {
-      const { error } = await supabase.auth.updateUser({
-        password: nextPw,
-        current_password: curPw,
-      });
-      if (error !== null) {
-        setPwErrs({ current: translateAuthError(error.message) });
+    setPwBusy(true);
+    try {
+      if (isCloudUser) {
+        const { error } = await supabase.auth.updateUser({
+          password: nextPw,
+          current_password: curPw,
+        });
+        if (error !== null) {
+          setPwErrs({ current: translateAuthError(error.message) });
+          return;
+        }
+        setCurPw("");
+        setNextPw("");
+        setConfPw("");
+        toast("Senha alterada.", "ok");
         return;
       }
+      const salt = uid("s");
+      const hashed = await hashPassword(nextPw, salt, PBKDF2_ITERATIONS);
+      mutate((draft) => {
+        const u = getUser(draft, me.id);
+        if (u !== undefined) {
+          u.salt = salt;
+          u.pw = hashed;
+          u.pwIter = PBKDF2_ITERATIONS;
+        }
+      });
       setCurPw("");
       setNextPw("");
       setConfPw("");
       toast("Senha alterada.", "ok");
-      return;
+    } catch {
+      setPwErrs({ current: "Não foi possível alterar a senha agora. Tente novamente." });
+    } finally {
+      setPwBusy(false);
     }
-    const salt = uid("s");
-    const hashed = await hashPassword(nextPw, salt, PBKDF2_ITERATIONS);
-    mutate((draft) => {
-      const u = getUser(draft, me.id);
-      if (u !== undefined) {
-        u.salt = salt;
-        u.pw = hashed;
-        u.pwIter = PBKDF2_ITERATIONS;
-      }
-    });
-    setCurPw("");
-    setNextPw("");
-    setConfPw("");
-    toast("Senha alterada.", "ok");
   };
 
   const copyData = async (): Promise<void> => {
@@ -373,6 +382,25 @@ export function SettingsPage(): ReactElement {
       <div className="stack lg" style={{ maxWidth: 760 }}>
         <section className="card">
           <div className="card-h">
+            <h2><Icon name="heart" /> Apoiar o APROVA</h2>
+            {me.supporter === true ? <span className="pill"><Icon name="heart" fill /> Apoiador</span> : null}
+          </div>
+          <p className="small muted">
+            O app é grátis. Se ele ajuda nos seus estudos, um PIX direto mantém o projeto no ar.
+          </p>
+          <button
+            type="button"
+            className="btn"
+            style={{ marginTop: 10 }}
+            onClick={() => {
+              openSupportModal(openModal);
+            }}
+          >
+            <Icon name="heart" /> Apoiar com PIX
+          </button>
+        </section>
+        <section className="card">
+          <div className="card-h">
             <h2><Icon name="user" /> Conta</h2>
           </div>
           <form className="stack" noValidate onSubmit={(e) => void saveAccount(e)}>
@@ -421,7 +449,9 @@ export function SettingsPage(): ReactElement {
               </div>
             </div>
             <div>
-              <button className="btn" type="submit">Alterar senha</button>
+              <button className="btn" type="submit" disabled={pwBusy}>
+                {pwBusy ? "Alterando..." : "Alterar senha"}
+              </button>
             </div>
           </form>
         </section>

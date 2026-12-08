@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
 import {
@@ -1101,6 +1101,9 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
           <div className="row wrap">
             <h1>{u.name}</h1>
             <DemoTag demo={u.demo} />
+            {u.supporter === true ? (
+              <span className="pill"><Icon name="heart" fill /> Apoiador</span>
+            ) : null}
             {u.privacy.profile === "public" ? null : (
               <span className="pill">
                 <Icon name="lock" /> {u.privacy.profile === "private" ? "Perfil privado" : "Só seguidores"}
@@ -1443,6 +1446,9 @@ export function ProfilePage({ arg }: { arg: string }): ReactElement {
 export function SearchPage(): ReactElement {
   const { db, me, query, setQuery, mutate, toast, openModal, closeModal, confirm } = useAprova();
   const [localQ, setLocalQ] = useState(query);
+  useEffect(() => {
+    setLocalQ(query);
+  }, [query]);
   if (me === undefined) {
     return <div />;
   }
