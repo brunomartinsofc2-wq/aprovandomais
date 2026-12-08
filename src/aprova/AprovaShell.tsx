@@ -148,7 +148,9 @@ function AprovaInner(): ReactElement {
 
   useEffect(() => {
     if (!sheetOpen) {
-      return;
+      return () => {
+        // No menu listener while closed.
+      };
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {

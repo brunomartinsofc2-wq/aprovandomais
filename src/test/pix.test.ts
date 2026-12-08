@@ -12,7 +12,7 @@ describe("static PIX support", () => {
 
   it("uses the supplied PIX recipient and a valid CRC", () => {
     const payload = supportPayload(10);
-    expect(payload).toContain("0128brunomartinsofc2@gmail.com");
+    expect(payload).toContain("0126brunomartinsofc2@gmail.com");
     expect(pixCrc16("123456789")).toBe("29B1");
     if (payload === null) {
       throw new Error("Missing PIX payload");

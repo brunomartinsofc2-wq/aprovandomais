@@ -30,18 +30,18 @@ function emv(id: string, value: string): string {
   return `${id}${String(size).padStart(2, "0")}${value}`;
 }
 
-/** CRC-16/CCITT-FALSE, the checksum PIX requires on the EMV payload. */
+// CRC-16/CCITT-FALSE checksum required by PIX.
 export function pixCrc16(payload: string): string {
-  let crc = 0xffff;
-  for (let i = 0; i < payload.length; i += 1) {
-    crc ^= payload.charCodeAt(i) << 8;
+  let crc = 0xff_ff;
+  for (const byte of new TextEncoder().encode(payload)) {
+    crc ^= byte << 8;
     for (let bit = 0; bit < 8; bit += 1) {
-      if ((crc & 0x8000) !== 0) {
-        crc = (crc << 1) ^ 0x1021;
-      } else {
+      if ((crc & 0x80_00) === 0) {
         crc <<= 1;
+      } else {
+        crc = (crc << 1) ^ 0x10_21;
       }
-      crc &= 0xffff;
+      crc &= 0xff_ff;
     }
   }
   return crc.toString(16).toUpperCase().padStart(4, "0");

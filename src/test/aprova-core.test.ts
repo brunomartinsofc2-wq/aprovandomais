@@ -85,6 +85,9 @@ describe("APROVA core business rules", () => {
 
     expect(toggleFollowEdge(db, viewer.id, owner.id)).toBe("requested");
     expect(hasPendingFollowRequest(db, viewer.id, owner.id)).toBe(true);
+    expect(db.notifs.find((n) => n.type === "follow_request")?.link).toBe(
+      `#perfil-${viewer.id.replace("_", "-")}`,
+    );
     expect(canSeeProfile(db, viewer.id, owner)).toBe(false);
 
     expect(rejectFollowRequest(db, owner.id, viewer.id)).toBe(true);
