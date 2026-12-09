@@ -1,10 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import { supabase } from "@/integrations/supabase/client";
 
 import { audioEngine } from "./audio";
+import { loadCloudAccount, migrateLocalStudyState, privateAccountDb, saveCloudAccount } from "./cloudData";
+import type { CloudAccountData } from "./cloudData";
+import { activateCloudLocalState, clearCloudLocalState, cloudLocalSnapshot } from "./cloudLocalState";
 import {
   fetchCloudUserProfile,
   subscribeAuthEvent,
@@ -134,15 +137,6 @@ function readRawDb(): string | null {
   }
 }
 
-function upsertUser(db: AprovaDb, user: User): void {
-  const idx = db.users.findIndex((u) => u.id === user.id);
-  if (idx >= 0) {
-    db.users[idx] = user;
-  } else {
-    db.users.push(user);
-  }
-}
-
 function profileSignature(user: User): string {
   return JSON.stringify({
     name: user.name,
@@ -171,6 +165,14 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   const [modal, setModal] = useState<ModalSpec | null>(null);
   const [corruptedBackup, setCorruptedBackup] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const dbRef = useRef(db);
+  const cloudIdRef = useRef<string | null>(null);
+  const revisionRef = useRef(0);
+  const confirmedRef = useRef<CloudAccountData | null>(null);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const generationRef = useRef(0);
+  const pendingRef = useRef(0);
+  const localSaveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toast = useCallback((msg: string, type: "ok" | "error" | "" = "") => {
     const id = nextToastId;
@@ -243,131 +245,230 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
     [],
   );
 
+  const queueCloudSave = useCallback((target: AprovaDb): void => {
+    const userId = cloudIdRef.current;
+    const user = getUser(target, userId);
+    if (userId === null || user === undefined) {
+      return;
+    }
+    const generation = generationRef.current;
+    const local = cloudLocalSnapshot();
+    pendingRef.current += 1;
+    saveQueue.current = saveQueue.current.then(async () => {
+      if (generation !== generationRef.current) {
+        return;
+      }
+      try {
+        const previous = getUser(confirmedRef.current?.db ?? emptyDb(), userId);
+        if (previous === undefined || profileSignature(previous) !== profileSignature(user)) {
+          const result = await syncCloudProfile(user);
+          if (!result.ok) {
+            throw new Error(result.error ?? "Não foi possível salvar seu perfil.");
+          }
+        }
+        const revision = await saveCloudAccount(target, user, local, revisionRef.current);
+        if (generation !== generationRef.current) {
+          return;
+        }
+        revisionRef.current = revision;
+        confirmedRef.current = { db: target, local, revision };
+      } catch (error) {
+        if (generation !== generationRef.current) {
+          return;
+        }
+        generationRef.current += 1;
+        const confirmed = confirmedRef.current;
+        if (confirmed !== null) {
+          dbRef.current = confirmed.db;
+          setDb(confirmed.db);
+          activateCloudLocalState(userId, confirmed.local, scheduleLocalSave);
+          setVersion((v) => v + 1);
+        }
+        toast(error instanceof Error ? error.message : "Não foi possível salvar na nuvem. Recarregue e tente novamente.", "error");
+      } finally {
+        pendingRef.current = Math.max(0, pendingRef.current - 1);
+      }
+    });
+    // The callback is resolved only when a timer or preference changes, after initialization.
+    function scheduleLocalSave(): void {
+      if (localSaveTimeout.current !== null) {
+        clearTimeout(localSaveTimeout.current);
+      }
+      localSaveTimeout.current = setTimeout(() => { localSaveTimeout.current = null; queueCloudSave(dbRef.current); }, 300);
+    }
+  }, [toast]);
+
+  const initializeCloud = useCallback(async (user: User, localDb: AprovaDb): Promise<CloudAccountData> => {
+    let account = await loadCloudAccount(user);
+    if (account === null) {
+      const db = privateAccountDb(localDb, user);
+      const local = migrateLocalStudyState(user.id);
+      const profile = await syncCloudProfile(user);
+      if (!profile.ok) {
+        throw new Error(profile.error ?? "Não foi possível salvar seu perfil.");
+      }
+      const revision = await saveCloudAccount(db, user, local, 0);
+      account = { db, local, revision };
+      // Remove only successfully migrated account data, leaving other accounts untouched.
+      const remaining = structuredClone(localDb);
+      remaining.users = remaining.users.filter((u) => u.id !== user.id);
+      remaining.records = remaining.records.filter((r) => r.userId !== user.id);
+      remaining.questions = remaining.questions.filter((q) => q.userId !== user.id);
+      remaining.materials = remaining.materials.filter((m) => m.userId !== user.id);
+      remaining.recs = remaining.recs.filter((r) => r.userId !== user.id);
+      remaining.xp = remaining.xp.filter((x) => x.userId !== user.id);
+      remaining.claims = remaining.claims.filter((c) => c.uid !== user.id);
+      remaining.notifs = remaining.notifs.filter((n) => n.to !== user.id);
+      lsSetJson(DB_KEY, remaining);
+      for (const key of Object.keys(local)) {
+        window.localStorage.removeItem(key);
+      }
+    }
+    return account;
+  }, []);
+
+  const adoptCloud = useCallback((account: CloudAccountData, userId: string): void => {
+    generationRef.current += 1;
+    cloudIdRef.current = userId;
+    revisionRef.current = account.revision;
+    confirmedRef.current = account;
+    dbRef.current = account.db;
+    activateCloudLocalState(userId, account.local, () => {
+      if (localSaveTimeout.current !== null) {
+        clearTimeout(localSaveTimeout.current);
+      }
+      localSaveTimeout.current = setTimeout(() => { localSaveTimeout.current = null; queueCloudSave(dbRef.current); }, 300);
+    });
+    setDb(account.db);
+    setCloudUserId(userId);
+    setAuthId(userId);
+    const current = getUser(account.db, userId);
+    if (current !== undefined) {
+      applyDomTheme(current.settings.theme);
+      setDark(isDomDark());
+    }
+  }, [queueCloudSave]);
+
   useEffect(() => {
     let active = true;
     const boot = async (): Promise<void> => {
-      const raw = readRawDb();
-      let loaded: AprovaDb | null = null;
-      if (raw !== null) {
-        loaded = parseStoredDb(raw);
+      try {
+        const raw = readRawDb();
+        let loaded = raw === null ? null : parseStoredDb(raw);
+        if (raw !== null && loaded === null) {
+          setCorruptedBackup(raw);
+        }
         if (loaded === null) {
-          try {
-            window.localStorage.setItem(`aprova.db.corrupted.${String(Date.now())}`, raw);
-          } catch {
-            // ignore quota errors when saving backup
-          }
-          if (active) {
-            setCorruptedBackup(raw);
-          }
+          loaded = import.meta.env.DEV ? await createSeedDb() : emptyDb();
         }
-      }
-      if (loaded === null) {
-        loaded = await createSeedDb();
-        if (raw === null) {
-          lsSetJson(DB_KEY, loaded);
-        }
-      }
-      if (!active) {
-        return;
-      }
-      const savedTheme = lsGetJson<ThemeMode>(THEME_KEY, "system");
-      let currentUser: User | undefined;
-      let activeCloudId: string | null = null;
-      let notice: string | null = null;
-
-      const { data: authData } = await supabase.auth.getUser();
-      if (!active) {
-        return;
-      }
-      if (authData.user === null) {
-        const savedAuth = readAuthId();
-        const localCandidate = getUser(loaded, savedAuth);
-        if (localCandidate !== undefined) {
-          currentUser = localCandidate;
-        }
-      } else {
-        const existing = getUser(loaded, authData.user.id);
-        const cloudProfile = await fetchCloudUserProfile(authData.user, existing);
+        const { data: authData, error } = await supabase.auth.getUser();
         if (!active) {
           return;
         }
-        if (cloudProfile !== null) {
-          upsertUser(loaded, cloudProfile);
-          lsSetJson(DB_KEY, loaded);
-          currentUser = cloudProfile;
-          activeCloudId = cloudProfile.id;
-          notice = usernameChangeNotice(authData.user, cloudProfile);
+        if (authData.user !== null) {
+          const profile = await fetchCloudUserProfile(authData.user, getUser(loaded, authData.user.id));
+          if (profile === null) {
+            throw new Error("Não foi possível carregar seu perfil.");
+          }
+          const account = await initializeCloud(profile, loaded);
+          if (!active) {
+            return;
+          }
+          adoptCloud(account, profile.id);
+          const notice = usernameChangeNotice(authData.user, profile);
+          if (notice !== null) {
+            toast(notice, "ok");
+          }
+        } else {
+          if (error !== null && error.name !== "AuthSessionMissingError") {
+            throw new Error("Não foi possível verificar sua conta. Recarregue para tentar novamente.");
+          }
+          const candidate = getUser(loaded, readAuthId());
+          dbRef.current = loaded;
+          setDb(loaded);
+          setAuthId(import.meta.env.DEV && candidate?.demo === true ? candidate.id : null);
+          applyDomTheme(lsGetJson<ThemeMode>(THEME_KEY, "system"));
+          setDark(isDomDark());
         }
-      }
-
-      applyDomTheme(currentUser === undefined ? savedTheme : currentUser.settings.theme);
-      setDark(isDomDark());
-      setDb(loaded);
-      setAuthId(currentUser?.id ?? null);
-      setCloudUserId(activeCloudId);
-      setRoute(parseHashRoute(window.location.hash));
-      try {
-        setQueryState(window.sessionStorage.getItem("aprova.q") ?? "");
-      } catch {
-        // ignore
-      }
-      setReady(true);
-      if (notice !== null) {
-        toast(notice, "ok");
+        setRoute(parseHashRoute(window.location.hash));
+      } catch (error) {
+        if (active) {
+          toast(error instanceof Error ? error.message : "Não foi possível carregar seus dados. Tente novamente.", "error");
+        }
+      } finally {
+        if (active) {
+          setReady(true);
+        }
       }
     };
     void boot();
-    return () => {
-      active = false;
-    };
-  }, [toast]);
+    return () => { active = false; };
+  }, [adoptCloud, initializeCloud, toast]);
 
   useEffect(() => {
-    return subscribeAuthEvent((event) => {
+    let active = true;
+    const unsubscribe = subscribeAuthEvent((event) => {
       if (event === "SIGNED_OUT") {
+        generationRef.current += 1;
+        cloudIdRef.current = null;
+        clearCloudLocalState();
         setCloudUserId(null);
-        setAuthId((prev) => (prev === cloudUserId ? null : prev));
+        dbRef.current = emptyDb();
+        setDb(emptyDb());
+        setAuthId(null);
         return;
       }
       if (event === "SIGNED_IN" || event === "USER_UPDATED") {
         void (async () => {
-          const { data: authData } = await supabase.auth.getUser();
-          if (authData.user === null) {
-            return;
-          }
-          const existing = getUser(db, authData.user.id);
-          const cloudProfile = await fetchCloudUserProfile(authData.user, existing);
-          if (cloudProfile === null) {
-            return;
-          }
-          const notice = usernameChangeNotice(authData.user, cloudProfile);
-          if (notice !== null) {
-            toast(notice, "ok");
-          }
-          setDb((prev) => {
-            const next = structuredClone(prev);
-            upsertUser(next, cloudProfile);
-            lsSetJson(DB_KEY, next);
-            return next;
-          });
-          applyDomTheme(cloudProfile.settings.theme);
-          setDark(isDomDark());
-          setCloudUserId(cloudProfile.id);
-          setAuthId(cloudProfile.id);
-          const parsed = parseHashRoute(window.location.hash);
-          if (
-            parsed.name === null ||
-            parsed.name === "entrar" ||
-            parsed.name === "cadastro" ||
-            parsed.name === "recuperar"
-          ) {
-            window.location.hash = "#inicio";
-            setRoute({ name: "inicio", arg: "" });
+          try {
+            const { data: authData } = await supabase.auth.getUser();
+            if (!active || authData.user === null || cloudIdRef.current === authData.user.id) {
+              return;
+            }
+            setReady(false);
+            const localDb = parseStoredDb(readRawDb() ?? "null") ?? emptyDb();
+            const profile = await fetchCloudUserProfile(authData.user, getUser(localDb, authData.user.id));
+            if (profile === null) {
+              throw new Error("Não foi possível carregar seu perfil.");
+            }
+            const account = await initializeCloud(profile, localDb);
+            if (!active) {
+              return;
+            }
+            adoptCloud(account, profile.id);
+            const parsed = parseHashRoute(window.location.hash);
+            if (parsed.name === null || ["entrar", "cadastro", "recuperar"].includes(parsed.name)) {
+              window.location.hash = "#inicio";
+              setRoute({ name: "inicio", arg: "" });
+            }
+          } catch (error) {
+            if (active) {
+              toast(error instanceof Error ? error.message : "Não foi possível carregar seus dados.", "error");
+            }
+          } finally {
+            if (active) {
+              setReady(true);
+            }
           }
         })();
       }
     });
-  }, [cloudUserId, db, toast]);
+    const beforeUnload = (event: BeforeUnloadEvent): void => {
+      if (pendingRef.current > 0 || localSaveTimeout.current !== null) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      active = false;
+      unsubscribe();
+      window.removeEventListener("beforeunload", beforeUnload);
+      if (localSaveTimeout.current !== null) {
+        clearTimeout(localSaveTimeout.current);
+      }
+      clearCloudLocalState();
+    };
+  }, [adoptCloud, initializeCloud, toast]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -421,32 +522,20 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const mutate = useCallback(
     (fn: (draft: AprovaDb) => void): boolean => {
-      const prevCloud = cloudUserId === null ? undefined : getUser(db, cloudUserId);
-      const next = structuredClone(db);
+      const next = structuredClone(dbRef.current);
       fn(next);
-      const ok = persistDb(next);
-      if (!ok) {
+      if (cloudIdRef.current === null && !persistDb(next)) {
         return false;
       }
+      dbRef.current = next;
       setDb(next);
       setVersion((v) => v + 1);
-      if (cloudUserId !== null) {
-        const nextCloud = getUser(next, cloudUserId);
-        if (
-          nextCloud !== undefined &&
-          (prevCloud === undefined || profileSignature(prevCloud) !== profileSignature(nextCloud))
-        ) {
-          void (async () => {
-            const res = await syncCloudProfile(nextCloud);
-            if (!res.ok && res.error !== undefined) {
-              toast(res.error, "error");
-            }
-          })();
-        }
+      if (cloudIdRef.current !== null) {
+        queueCloudSave(next);
       }
       return true;
     },
-    [cloudUserId, db, persistDb, toast],
+    [persistDb, queueCloudSave],
   );
 
   const navigate = useCallback((hash: string) => {
@@ -476,6 +565,15 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const logout = useCallback(() => {
     audioEngine.stopAll();
+    generationRef.current += 1;
+    cloudIdRef.current = null;
+    if (localSaveTimeout.current !== null) {
+      clearTimeout(localSaveTimeout.current);
+      localSaveTimeout.current = null;
+    }
+    clearCloudLocalState();
+    dbRef.current = emptyDb();
+    setDb(emptyDb());
     clearAuthId();
     setAuthId(null);
     setCloudUserId(null);

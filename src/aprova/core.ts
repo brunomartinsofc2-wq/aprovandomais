@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { isCloudLocalKey, readCloudLocalState, writeCloudLocalState } from "./cloudLocalState";
+
 import type {
   AchievementContext,
   AchievementDef,
@@ -376,7 +378,7 @@ export function parseStoredDb(raw: string): AprovaDb | null {
 
 export function lsGetJson<T>(key: string, fallback: T): T {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = isCloudLocalKey(key) ? readCloudLocalState(key) : window.localStorage.getItem(key);
     if (raw === null) {
       return fallback;
     }
@@ -400,6 +402,10 @@ export type StorableValue =
 
 export function lsSetJson(key: string, value: StorableValue): boolean {
   try {
+    if (isCloudLocalKey(key)) {
+      writeCloudLocalState(key, JSON.stringify(value));
+      return true;
+    }
     window.localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch {
@@ -409,6 +415,10 @@ export function lsSetJson(key: string, value: StorableValue): boolean {
 
 export function lsDel(key: string): void {
   try {
+    if (isCloudLocalKey(key)) {
+      writeCloudLocalState(key, null);
+      return;
+    }
     window.localStorage.removeItem(key);
   } catch {
     // ignore storage errors

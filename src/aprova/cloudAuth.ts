@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Json, Tables } from "@/integrations/supabase/types";
 
 import { SUBJECTS, createUserBase, lsGetJson, lsSetJson } from "./core";
+import { resolveCloudPhoto, storeCloudPhoto } from "./cloudMedia";
 import type {
   SubjectId,
   User,
@@ -182,7 +183,7 @@ export async function fetchCloudUserProfile(
     .maybeSingle();
 
   if (error === null && data !== null) {
-    return rowToAprovaUser(data, email, existing);
+    return { ...rowToAprovaUser(data, email, existing), avatar: await resolveCloudPhoto(data.avatar) };
   }
 
   const metaName = metaNameSchema.safeParse(authUser.user_metadata);
@@ -228,7 +229,7 @@ export async function syncCloudProfile(user: User): Promise<{ ok: boolean; error
       name: user.name,
       username: user.username,
       bio: user.bio,
-      avatar: user.avatar,
+      avatar: await storeCloudPhoto(user.avatar, user.id),
       favorites: user.favorites,
       goals: {
         dailyMin: user.goals.dailyMin,
