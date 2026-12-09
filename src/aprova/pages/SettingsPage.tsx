@@ -641,7 +641,7 @@ export function SettingsPage(): ReactElement {
           </div>
           <div className="stack">
             <p className="small muted">
-              Tudo fica salvo neste navegador (sem servidor). Limpar os dados do site apaga as contas.
+              {isCloudUser ? "Seus estudos, perguntas, biblioteca e publicações ficam na nuvem, privados para sua conta e disponíveis em outros dispositivos." : "Os dados de demonstração ficam apenas neste navegador."}
             </p>
             <div className="row wrap">
               <button
@@ -695,7 +695,7 @@ export function SettingsPage(): ReactElement {
           </div>
           <div className="row wrap between">
             <span className="small muted" style={{ maxWidth: "46ch" }}>
-              Excluir a conta apaga seu perfil, registros, dúvidas e materiais deste navegador.
+              Excluir a conta apaga seu perfil, fotos, registros, dúvidas e materiais da nuvem.
             </span>
             <button type="button" className="btn danger" onClick={openDeleteModal}>
               Excluir minha conta
@@ -704,12 +704,12 @@ export function SettingsPage(): ReactElement {
         </section>
 
         <section className="card flat">
-          <h3>Sobre este protótipo</h3>
+          <h3>Sobre o APROVA</h3>
           <ul className="small muted" style={{ paddingLeft: 18, margin: "8px 0 0" }}>
-            <li>Contas, registros e fotos são salvos no armazenamento do navegador, separados por usuário. Não há servidor nem sincronização entre aparelhos.</li>
-            <li>A recuperação de senha mostra o código na tela porque não existe envio de e-mail.</li>
+            <li>Contas na nuvem guardam dados e fotos com acesso privado por usuário. Alterações precisam de conexão para serem salvas.</li>
+            <li>Senhas são protegidas pelo serviço de autenticação; a recuperação é feita por e-mail.</li>
             <li>Os sons são sintetizados no navegador, não são gravações.</li>
-            <li>Estudantes, feed, dúvidas, materiais e ranking iniciais são fictícios e marcados como “Demo”.</li>
+            <li>Dados fictícios de demonstração não são importados para sua conta na nuvem.</li>
           </ul>
         </section>
       </div>

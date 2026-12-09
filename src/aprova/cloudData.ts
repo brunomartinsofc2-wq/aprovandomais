@@ -4,12 +4,13 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 
 import { mapCloudPhotos, resolveCloudPhoto, storeCloudPhoto } from "./cloudMedia";
+import type { CloudStudyState } from "./cloudLocalState";
 import { emptyDb, parseStoredDb } from "./core";
 import type { AprovaDb, User } from "./types";
 
 export interface CloudAccountData {
   db: AprovaDb;
-  local: Record<string, Json>;
+  local: CloudStudyState;
   revision: number;
 }
 
@@ -21,12 +22,28 @@ export function privateAccountDb(source: AprovaDb, user: User): AprovaDb {
   delete safeUser.salt;
   delete safeUser.pwIter;
   delete safeUser.reset;
+  safeUser.privacy = { ...safeUser.privacy, defaultVisibility: "private" };
   return {
     ...emptyDb(),
     users: [safeUser],
-    records: source.records.filter((r) => own(r.userId) && !r.demo).map((r) => ({ ...r, visibility: "private", likes: r.likes.filter(own), comments: r.comments.filter((c) => own(c.userId)) })),
-    questions: source.questions.filter((q) => own(q.userId) && !q.demo).map((q) => ({ ...q, answers: q.answers.filter((a) => own(a.userId)), solution: q.answers.some((a) => a.id === q.solution && own(a.userId)) ? q.solution : null })),
-    materials: source.materials.filter((m) => own(m.userId) && !m.demo).map((m) => ({ ...m, saves: m.saves.filter(own) })),
+    records: source.records.filter((r) => own(r.userId) && !r.demo).map((r) => {
+      const record = structuredClone(r);
+      record.visibility = "private";
+      record.likes = r.likes.filter(own);
+      record.comments = r.comments.filter((c) => own(c.userId));
+      return record;
+    }),
+    questions: source.questions.filter((q) => own(q.userId) && !q.demo).map((q) => {
+      const question = structuredClone(q);
+      question.answers = q.answers.filter((a) => own(a.userId));
+      question.solution = question.answers.some((a) => a.id === q.solution) ? q.solution : null;
+      return question;
+    }),
+    materials: source.materials.filter((m) => own(m.userId) && !m.demo).map((m) => {
+      const material = structuredClone(m);
+      material.saves = m.saves.filter(own);
+      return material;
+    }),
     recs: source.recs.filter((r) => own(r.userId) && r.demo !== true),
     notifs: source.notifs.filter((n) => own(n.to) && n.demo !== true),
     xp: source.xp.filter((x) => own(x.userId)),
@@ -39,7 +56,7 @@ export function privateAccountDb(source: AprovaDb, user: User): AprovaDb {
   };
 }
 
-function toJson(value: AprovaDb | Record<string, Json>): Json {
+function toJson(value: AprovaDb | CloudStudyState): Json {
   const parse: (text: string) => Json = JSON.parse;
   return parse(JSON.stringify(value));
 }
@@ -64,7 +81,7 @@ export async function loadCloudAccount(user: User): Promise<CloudAccountData | n
   return { db: privateAccountDb(db, { ...user, level: saved?.level ?? user.level, badges: saved?.badges ?? user.badges, goalLog: saved?.goalLog ?? user.goalLog, supporter: saved?.supporter ?? false }), local: envelope.local, revision: data.revision };
 }
 
-export async function saveCloudAccount(db: AprovaDb, user: User, local: Record<string, Json>, revision: number): Promise<number> {
+export async function saveCloudAccount(db: AprovaDb, user: User, local: CloudStudyState, revision: number): Promise<number> {
   const payload = await mapCloudPhotos({ db: toJson(privateAccountDb(db, user)), local: toJson(local) }, (photo) => storeCloudPhoto(photo, user.id));
   const { data, error } = await supabase.rpc("save_account_data", { p_payload: payload, p_revision: revision });
   if (error !== null) {
@@ -73,10 +90,10 @@ export async function saveCloudAccount(db: AprovaDb, user: User, local: Record<s
   return data;
 }
 
-export function migrateLocalStudyState(userId: string): Record<string, Json> {
+export function migrateLocalStudyState(userId: string): CloudStudyState {
   const keys = [`aprova.timer.${userId}`, `aprova.pending.${userId}`, "aprova.studycfg", "aprova.pomodoro.alerts", "aprova.period", "aprova.audio"];
   const parse: (text: string) => Json = JSON.parse;
-  const result: Record<string, Json> = {};
+  const result: CloudStudyState = {};
   for (const key of keys) {
     const raw = window.localStorage.getItem(key);
     if (raw !== null) {

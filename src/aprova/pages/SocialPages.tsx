@@ -195,7 +195,7 @@ export function openPrivacyModal(
 }
 
 function PostCard({ record, full = false }: { record: StudyRecord; full?: boolean }): ReactElement {
-  const { db, me, mutate, openModal, closeModal, toast, confirm, navigate, route } = useAprova();
+  const { db, me, isCloudUser, mutate, openModal, closeModal, toast, confirm, navigate, route } = useAprova();
   const [commentsOpen, setCommentsOpen] = useState(full);
   const [commentText, setCommentText] = useState("");
   if (me === undefined) {
@@ -302,6 +302,10 @@ function PostCard({ record, full = false }: { record: StudyRecord; full?: boolea
                 icon: record.visibility === "public" ? "lock" : "globe",
                 label: record.visibility === "public" ? "Tornar privado" : "Publicar",
                 onClick: () => {
+                  if (isCloudUser) {
+                    toast("Seus registros na nuvem são privados para sua conta.");
+                    return;
+                  }
                   if (record.visibility === "private" && record.photo === "") {
                     toast("Adicione uma foto para publicar este registro.", "error");
                     openRecordEditorModal(record, openModal, closeModal, mutate, toast);

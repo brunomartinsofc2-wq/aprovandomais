@@ -169,7 +169,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   const cloudIdRef = useRef<string | null>(null);
   const revisionRef = useRef(0);
   const confirmedRef = useRef<CloudAccountData | null>(null);
-  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const saveQueue = useRef<Promise<boolean>>(Promise.resolve(true));
   const generationRef = useRef(0);
   const pendingRef = useRef(0);
   const localSaveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -255,10 +255,10 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
     const local = cloudLocalSnapshot();
     pendingRef.current += 1;
     saveQueue.current = saveQueue.current.then(async () => {
-      if (generation !== generationRef.current) {
-        return;
-      }
       try {
+        if (generation !== generationRef.current) {
+          return false;
+        }
         const previous = getUser(confirmedRef.current?.db ?? emptyDb(), userId);
         if (previous === undefined || profileSignature(previous) !== profileSignature(user)) {
           const result = await syncCloudProfile(user);
@@ -268,13 +268,14 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         }
         const revision = await saveCloudAccount(target, user, local, revisionRef.current);
         if (generation !== generationRef.current) {
-          return;
+          return false;
         }
         revisionRef.current = revision;
         confirmedRef.current = { db: target, local, revision };
+        return true;
       } catch (error) {
         if (generation !== generationRef.current) {
-          return;
+          return false;
         }
         generationRef.current += 1;
         const confirmed = confirmedRef.current;
@@ -285,6 +286,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
           setVersion((v) => v + 1);
         }
         toast(error instanceof Error ? error.message : "Não foi possível salvar na nuvem. Recarregue e tente novamente.", "error");
+        return false;
       } finally {
         pendingRef.current = Math.max(0, pendingRef.current - 1);
       }
@@ -301,14 +303,14 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   const initializeCloud = useCallback(async (user: User, localDb: AprovaDb): Promise<CloudAccountData> => {
     let account = await loadCloudAccount(user);
     if (account === null) {
-      const db = privateAccountDb(localDb, user);
+      const imported = privateAccountDb(localDb, user);
       const local = migrateLocalStudyState(user.id);
       const profile = await syncCloudProfile(user);
       if (!profile.ok) {
         throw new Error(profile.error ?? "Não foi possível salvar seu perfil.");
       }
-      const revision = await saveCloudAccount(db, user, local, 0);
-      account = { db, local, revision };
+      const revision = await saveCloudAccount(imported, user, local, 0);
+      account = { db: imported, local, revision };
       // Remove only successfully migrated account data, leaving other accounts untouched.
       const remaining = structuredClone(localDb);
       remaining.users = remaining.users.filter((u) => u.id !== user.id);
@@ -358,14 +360,22 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         if (raw !== null && loaded === null) {
           setCorruptedBackup(raw);
         }
-        if (loaded === null) {
-          loaded = import.meta.env.DEV ? await createSeedDb() : emptyDb();
-        }
+        loaded ??= import.meta.env.DEV ? await createSeedDb() : emptyDb();
         const { data: authData, error } = await supabase.auth.getUser();
         if (!active) {
           return;
         }
-        if (authData.user !== null) {
+        if (authData.user === null) {
+          if (error !== null && error.name !== "AuthSessionMissingError") {
+            throw new Error("Não foi possível verificar sua conta. Recarregue para tentar novamente.");
+          }
+          const candidate = getUser(loaded, readAuthId());
+          dbRef.current = loaded;
+          setDb(loaded);
+          setAuthId(import.meta.env.DEV && candidate?.demo === true ? candidate.id : null);
+          applyDomTheme(lsGetJson<ThemeMode>(THEME_KEY, "system"));
+          setDark(isDomDark());
+        } else {
           const profile = await fetchCloudUserProfile(authData.user, getUser(loaded, authData.user.id));
           if (profile === null) {
             throw new Error("Não foi possível carregar seu perfil.");
@@ -379,16 +389,6 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
           if (notice !== null) {
             toast(notice, "ok");
           }
-        } else {
-          if (error !== null && error.name !== "AuthSessionMissingError") {
-            throw new Error("Não foi possível verificar sua conta. Recarregue para tentar novamente.");
-          }
-          const candidate = getUser(loaded, readAuthId());
-          dbRef.current = loaded;
-          setDb(loaded);
-          setAuthId(import.meta.env.DEV && candidate?.demo === true ? candidate.id : null);
-          applyDomTheme(lsGetJson<ThemeMode>(THEME_KEY, "system"));
-          setDark(isDomDark());
         }
         setRoute(parseHashRoute(window.location.hash));
       } catch (error) {
@@ -522,8 +522,10 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const mutate = useCallback(
     (fn: (draft: AprovaDb) => void): boolean => {
-      const next = structuredClone(dbRef.current);
-      fn(next);
+      const draft = structuredClone(dbRef.current);
+      fn(draft);
+      const cloudOwner = getUser(draft, cloudIdRef.current);
+      const next = cloudOwner === undefined ? draft : privateAccountDb(draft, cloudOwner);
       if (cloudIdRef.current === null && !persistDb(next)) {
         return false;
       }
@@ -565,27 +567,29 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const logout = useCallback(() => {
     audioEngine.stopAll();
-    generationRef.current += 1;
-    cloudIdRef.current = null;
     if (localSaveTimeout.current !== null) {
       clearTimeout(localSaveTimeout.current);
       localSaveTimeout.current = null;
+      queueCloudSave(dbRef.current);
     }
-    clearCloudLocalState();
-    dbRef.current = emptyDb();
-    setDb(emptyDb());
-    clearAuthId();
-    setAuthId(null);
-    setCloudUserId(null);
-    document.body.classList.remove("focus-mode");
     void (async () => {
+      await saveQueue.current;
+      generationRef.current += 1;
+      cloudIdRef.current = null;
+      clearCloudLocalState();
+      dbRef.current = emptyDb();
+      setDb(emptyDb());
+      clearAuthId();
+      setAuthId(null);
+      setCloudUserId(null);
+      document.body.classList.remove("focus-mode");
       await queryClient.cancelQueries();
       queryClient.clear();
       await supabase.auth.signOut();
+      window.location.replace("#entrar");
+      setRoute({ name: "entrar", arg: "" });
     })();
-    window.location.replace("#entrar");
-    setRoute({ name: "entrar", arg: "" });
-  }, [queryClient]);
+  }, [queryClient, queueCloudSave]);
 
   const setQuery = useCallback((q: string) => {
     setQueryState(q);

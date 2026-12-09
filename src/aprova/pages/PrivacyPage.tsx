@@ -31,13 +31,13 @@ export function PrivacyPage(): ReactElement {
       <section className="card stack">
         <h2><Icon name="shield" /> 1. Armazenamento e privacidade</h2>
         <p>
-          Para criar e proteger sua conta, guardamos na nuvem (Lovable Cloud) seu e-mail, nome, nome de usuário, bio, foto de perfil, metas, data da prova e preferências. Se você entrar com Google, recebemos também o nome e o e-mail da sua conta Google. Sessões de estudo, publicações, dúvidas, materiais e fotos ficam salvos apenas no navegador deste dispositivo. Não vendemos seus dados.
+          Guardamos na nuvem (Lovable Cloud) seu e-mail, nome, nome de usuário, bio, foto de perfil, metas, data da prova, preferências, sessões e cronômetro de estudo, progresso, publicações, perguntas e biblioteca. Esses dados têm acesso privado por conta. Fotos são guardadas em armazenamento privado e exibidas por links temporários. Senhas são protegidas pelo serviço de autenticação e nunca são copiadas para os registros de estudo. Se você entrar com Google, recebemos também o nome e o e-mail da sua conta Google. Não vendemos seus dados.
         </p>
         <p>
           <b>Mensagens:</b> as mensagens entre perfis, os vínculos de seguir e os bloqueios usados por elas ficam guardados na nuvem para chegarem à outra pessoa em qualquer dispositivo. Só quem se segue mutuamente troca mensagens, e quem enviou pode apagar as próprias mensagens. Ao excluir sua conta, suas mensagens, vínculos e bloqueios são removidos.
         </p>
         <p>
-          Novos registros de estudo começam como <b>privados por padrão</b>. Você decide individualmente o que publicar no seu perfil e pode alterar a visibilidade do perfil entre <b>Todos</b>, <b>Só seguidores</b> (com aprovação de pedidos) ou <b>Só eu</b>.
+          Estudos, perguntas, publicações e materiais são <b>privados para sua conta</b>, inclusive registros anteriormente marcados como públicos. As mensagens mantêm seu acesso exclusivo aos participantes. Não importamos dados de demonstração nem dados pertencentes a outras contas.
         </p>
       </section>
 
@@ -46,7 +46,7 @@ export function PrivacyPage(): ReactElement {
         <ul style={{ paddingLeft: 20, margin: 0, display: "grid", gap: 6 }}>
           <li>Exportar uma cópia dos seus dados em JSON a qualquer momento em Configurações.</li>
           <li>Editar ou excluir qualquer registro, dúvida, comentário ou material que você criou.</li>
-          <li>Excluir sua conta definitivamente em Configurações, removendo seu login, perfil na nuvem e os dados salvos neste dispositivo (registros, curtidas, respostas e salvamentos).</li>
+          <li>Excluir sua conta definitivamente em Configurações, removendo seu login, perfil, fotos e dados pessoais na nuvem.</li>
         </ul>
       </section>
 
@@ -63,7 +63,7 @@ export function PrivacyPage(): ReactElement {
       <section className="card stack">
         <h2><Icon name="info" /> 4. Limitações atuais</h2>
         <p className="muted">
-          Sessões de estudo, publicações e fotos ainda não são sincronizadas entre dispositivos: limpar os dados do site apaga esse conteúdo neste aparelho, e a comunidade e o ranking mostram apenas dados deste navegador. Seu login e perfil são guardados na nuvem, e a recuperação de senha é feita por e-mail.
+          Você precisa de conexão para salvar alterações. Ao entrar, seus dados são carregados da nuvem; limpar o navegador não apaga o conteúdo já salvo. Os registros locais associados à mesma conta são transferidos no primeiro acesso, sem importar contas de demonstração. Se houver falha ao salvar ou alterações simultâneas em outro dispositivo, avisamos e não substituímos silenciosamente seus dados. Perguntas e materiais privados não são compartilhados na comunidade.
         </p>
       </section>
     </div>

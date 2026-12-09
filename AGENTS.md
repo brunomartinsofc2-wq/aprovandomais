@@ -34,6 +34,13 @@ use the editor.
 - Preserve Lovable Cloud authentication, generated clients, and runtime configuration when applying external source updates; external workspaces may contain incompatible service adapters.
 - Generate static PIX QR codes with qrcode.react and keep self-declared supporter badges local; the app does not verify payments or grant paid privileges.
 
+## Account persistence
+
+- Persist authenticated app content in an owner-scoped account document with revision-checked writes, because existing screens mutate a shared typed model and must not overwrite concurrent devices.
+- Route timer and study preferences through account-scoped in-memory state backed by the same cloud document; keep browser persistence only for demos and non-sensitive UI settings.
+- Store uploaded images in owner-folder private storage and persist references, resolving temporary URLs on load; remove these files before deleting the authenticated account.
+- Import only non-demo content owned by the authenticated UUID, never legacy passwords or another account's data; Cloud Auth remains the sole production credential authority.
+
 ## Linting
 
 The `lint` script runs ESLint, then Oxlint with the strict rule set in

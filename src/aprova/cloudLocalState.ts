@@ -1,14 +1,18 @@
 import type { Json } from "@/integrations/supabase/types";
 
 let owner: string | null = null;
-let values: Record<string, Json> = {};
+export interface CloudStudyState {
+  [key: string]: Json | undefined;
+}
+
+let values: CloudStudyState = {};
 let onChange: (() => void) | null = null;
 
 export function isCloudLocalKey(key: string): boolean {
   return owner !== null && (key === `aprova.timer.${owner}` || key === `aprova.pending.${owner}` || ["aprova.studycfg", "aprova.pomodoro.alerts", "aprova.period", "aprova.audio"].includes(key));
 }
 
-export function activateCloudLocalState(userId: string, state: Record<string, Json>, changed: () => void): void {
+export function activateCloudLocalState(userId: string, state: CloudStudyState, changed: () => void): void {
   owner = userId;
   values = structuredClone(state);
   onChange = changed;
@@ -31,10 +35,10 @@ export function writeCloudLocalState(key: string, raw: string | null): void {
   if (JSON.stringify(values[key] ?? null) === JSON.stringify(next)) {
     return;
   }
-  values = { ...values, [key]: next };
+  values[key] = next;
   onChange?.();
 }
 
-export function cloudLocalSnapshot(): Record<string, Json> {
+export function cloudLocalSnapshot(): CloudStudyState {
   return structuredClone(values);
 }

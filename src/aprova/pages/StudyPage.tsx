@@ -317,6 +317,7 @@ export function RecordFormFields({
   maxMinutes?: number;
   minutesHint?: string;
 }): ReactElement {
+  const { isCloudUser } = useAprova();
   const [photo, setPhoto] = useState(initial.photo);
   const [subject, setSubject] = useState<SubjectId>(initial.subject);
   const [topic, setTopic] = useState(initial.topic);
@@ -325,7 +326,7 @@ export function RecordFormFields({
   const [difficulty, setDifficulty] = useState<Difficulty>(initial.difficulty);
   const [summary, setSummary] = useState(initial.summary);
   const [notes, setNotes] = useState(initial.notes);
-  const [visibility, setVisibility] = useState<Visibility>(initial.visibility);
+  const [visibility, setVisibility] = useState<Visibility>(isCloudUser ? "private" : initial.visibility);
   const [errs, setErrs] = useState<Partial<Record<string, string>>>({});
 
   const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement>): void => {
@@ -496,7 +497,7 @@ export function RecordFormFields({
       <div className="field">
         <div className="lbl">Visibilidade</div>
         <div className="seg" role="radiogroup" aria-label="Visibilidade">
-          <label className={visibility === "public" ? "chip on" : "chip"} style={{ cursor: "pointer" }}>
+          {isCloudUser ? null : <label className={visibility === "public" ? "chip on" : "chip"} style={{ cursor: "pointer" }}>
             <input
               className="sr"
               type="radio"
@@ -508,7 +509,7 @@ export function RecordFormFields({
               }}
             />
             <Icon name="globe" /> Publicar no meu perfil
-          </label>
+          </label>}
           <label className={visibility === "private" ? "chip on" : "chip"} style={{ cursor: "pointer" }}>
             <input
               className="sr"

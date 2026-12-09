@@ -5,6 +5,14 @@ const PREFIX = "aprova-file:";
 const BUCKET = "aprova-private";
 const urls = new Map<string, string>();
 
+function isJsonString(value: Json): value is string {
+  return typeof value === "string";
+}
+
+function isJsonObject(value: Json): value is { [key: string]: Json | undefined } {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export async function resolveCloudPhoto(value: string): Promise<string> {
   if (!value.startsWith(PREFIX)) {
     return value;
@@ -37,15 +45,18 @@ export async function storeCloudPhoto(value: string, userId: string): Promise<st
 }
 
 export async function mapCloudPhotos(value: Json, transform: (photo: string) => Promise<string>): Promise<Json> {
-  if (typeof value === "string") {
+  if (isJsonString(value)) {
     return transform(value);
   }
   if (Array.isArray(value)) {
     return Promise.all(value.map((entry) => mapCloudPhotos(entry, transform)));
   }
-  if (value !== null && typeof value === "object") {
-    const entries = await Promise.all(Object.entries(value).map(async ([key, entry]) => [key, entry === undefined ? null : await mapCloudPhotos(entry, transform)]));
-    return Object.fromEntries(entries);
+  if (isJsonObject(value)) {
+    const result: { [key: string]: Json | undefined } = {};
+    await Promise.all(Object.entries(value).map(async ([key, entry]) => {
+      result[key] = entry === undefined ? null : await mapCloudPhotos(entry, transform);
+    }));
+    return result;
   }
   return value;
 }
