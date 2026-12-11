@@ -35,7 +35,7 @@ export function writeCloudLocalState(key: string, raw: string | null): void {
   if (JSON.stringify(values[key] ?? null) === JSON.stringify(next)) {
     return;
   }
-  values[key] = next;
+  values[key] = raw === null ? undefined : next;
   onChange?.();
 }
 

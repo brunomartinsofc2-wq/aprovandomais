@@ -22,6 +22,13 @@
       "when": 1796693935839,
       "tag": "0002_private_account_data",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796957318843,
+      "tag": "0003_atomic_private_profile_save",
+      "breakpoints": true
     }
   ]
 }

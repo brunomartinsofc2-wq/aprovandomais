@@ -11,7 +11,6 @@ import { activateCloudLocalState, clearCloudLocalState, cloudLocalSnapshot } fro
 import {
   fetchCloudUserProfile,
   subscribeAuthEvent,
-  syncCloudProfile,
   usernameChangeNotice,
 } from "./cloudAuth";
 import {
@@ -56,6 +55,7 @@ interface AprovaContextValue {
   db: AprovaDb;
   me: User | undefined;
   isCloudUser: boolean;
+  cloudStatus: "saved" | "saving" | "error";
   route: ParsedRoute;
   query: string;
   dark: boolean;
@@ -137,27 +137,13 @@ function readRawDb(): string | null {
   }
 }
 
-function profileSignature(user: User): string {
-  return JSON.stringify({
-    name: user.name,
-    username: user.username,
-    bio: user.bio,
-    avatar: user.avatar,
-    favorites: user.favorites,
-    goals: user.goals,
-    enemDate: user.enemDate,
-    enemName: user.enemName,
-    privacy: user.privacy,
-    settings: user.settings,
-  });
-}
-
 export function AprovaProvider({ children }: { children: ReactNode }): ReactElement {
   const queryClient = useQueryClient();
   const [ready, setReady] = useState(false);
   const [db, setDb] = useState<AprovaDb>(() => emptyDb());
   const [authId, setAuthId] = useState<string | null>(null);
   const [cloudUserId, setCloudUserId] = useState<string | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<"saved" | "saving" | "error">("saved");
   const [route, setRoute] = useState<ParsedRoute>({ name: null, arg: "" });
   const [query, setQueryState] = useState("");
   const [dark, setDark] = useState(false);
@@ -254,17 +240,11 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
     const generation = generationRef.current;
     const local = cloudLocalSnapshot();
     pendingRef.current += 1;
+    setCloudStatus("saving");
     saveQueue.current = saveQueue.current.then(async () => {
       try {
         if (generation !== generationRef.current) {
           return false;
-        }
-        const previous = getUser(confirmedRef.current?.db ?? emptyDb(), userId);
-        if (previous === undefined || profileSignature(previous) !== profileSignature(user)) {
-          const result = await syncCloudProfile(user);
-          if (!result.ok) {
-            throw new Error(result.error ?? "Não foi possível salvar seu perfil.");
-          }
         }
         const revision = await saveCloudAccount(target, user, local, revisionRef.current);
         if (generation !== generationRef.current) {
@@ -272,12 +252,14 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         }
         revisionRef.current = revision;
         confirmedRef.current = { db: target, local, revision };
+        setCloudStatus("saved");
         return true;
       } catch (error) {
         if (generation !== generationRef.current) {
           return false;
         }
         generationRef.current += 1;
+        setCloudStatus("error");
         const confirmed = confirmedRef.current;
         if (confirmed !== null) {
           dbRef.current = confirmed.db;
@@ -305,10 +287,6 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
     if (account === null) {
       const imported = privateAccountDb(localDb, user);
       const local = migrateLocalStudyState(user.id);
-      const profile = await syncCloudProfile(user);
-      if (!profile.ok) {
-        throw new Error(profile.error ?? "Não foi possível salvar seu perfil.");
-      }
       const revision = await saveCloudAccount(imported, user, local, 0);
       account = { db: imported, local, revision };
       // Remove only successfully migrated account data, leaving other accounts untouched.
@@ -330,6 +308,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
   }, []);
 
   const adoptCloud = useCallback((account: CloudAccountData, userId: string): void => {
+    setCloudStatus("saved");
     generationRef.current += 1;
     cloudIdRef.current = userId;
     revisionRef.current = account.revision;
@@ -639,6 +618,7 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
         db,
         me,
         isCloudUser: cloudUserId !== null && me !== undefined && me.id === cloudUserId,
+        cloudStatus,
         route,
         query,
         dark,
