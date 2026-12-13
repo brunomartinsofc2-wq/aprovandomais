@@ -5,7 +5,7 @@ import type { ReactElement, ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
 import { audioEngine } from "./audio";
-import { loadCloudAccount, migrateLocalStudyState, privateAccountDb, saveCloudAccount } from "./cloudData";
+import { loadCloudAccount, mergeLocalAccount, migrateLocalStudyState, privateAccountDb, saveCloudAccount } from "./cloudData";
 import type { CloudAccountData } from "./cloudData";
 import { activateCloudLocalState, clearCloudLocalState, cloudLocalSnapshot } from "./cloudLocalState";
 import {
@@ -284,11 +284,20 @@ export function AprovaProvider({ children }: { children: ReactNode }): ReactElem
 
   const initializeCloud = useCallback(async (user: User, localDb: AprovaDb): Promise<CloudAccountData> => {
     let account = await loadCloudAccount(user);
+    const local = migrateLocalStudyState(user.id);
     if (account === null) {
       const imported = privateAccountDb(localDb, user);
-      const local = migrateLocalStudyState(user.id);
       const revision = await saveCloudAccount(imported, user, local, 0);
       account = { db: imported, local, revision };
+    } else {
+      const merged = mergeLocalAccount(account.db, localDb, user);
+      const mergedLocal = { ...local, ...account.local };
+      if (JSON.stringify(merged) !== JSON.stringify(account.db) || JSON.stringify(mergedLocal) !== JSON.stringify(account.local)) {
+        const revision = await saveCloudAccount(merged, user, mergedLocal, account.revision);
+        account = { db: merged, local: mergedLocal, revision };
+      }
+    }
+    if (localDb.users.some((u) => u.id === user.id)) {
       // Remove only successfully migrated account data, leaving other accounts untouched.
       const remaining = structuredClone(localDb);
       remaining.users = remaining.users.filter((u) => u.id !== user.id);

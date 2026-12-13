@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { privateAccountDb } from "@/aprova/cloudData";
+import { mergeLocalAccount, privateAccountDb } from "@/aprova/cloudData";
 import { activateCloudLocalState, clearCloudLocalState, cloudLocalSnapshot } from "@/aprova/cloudLocalState";
 import { createUserBase, emptyDb, lsDel, lsGetJson, lsSetJson } from "@/aprova/core";
 import type { StudyRecord } from "@/aprova/types";
@@ -28,6 +28,25 @@ function accountFixture(): ReturnType<typeof emptyDb> {
 }
 
 describe("private cloud account data", () => {
+  it("imports missing local content without duplicating or overwriting existing cloud studies", () => {
+    const local = accountFixture();
+    const owner = local.users[0];
+    if (owner === undefined) {
+      throw new Error("Missing fixture owner");
+    }
+    const cloud = privateAccountDb(local, owner);
+    const record = cloud.records[0];
+    if (record === undefined) {
+      throw new Error("Missing fixture record");
+    }
+    record.summary = "Newer cloud summary";
+    cloud.questions = [];
+    const merged = mergeLocalAccount(cloud, local, owner);
+    expect(merged.records).toHaveLength(1);
+    expect(merged.records[0]?.summary).toBe("Newer cloud summary");
+    expect(merged.questions.map((q) => q.id)).toEqual(["owner-question"]);
+    expect(mergeLocalAccount(merged, local, owner).questions).toHaveLength(1);
+  });
   it("migrates only studies belonging to the signed-in user, never other users or demos", () => {
     const db = accountFixture();
     const owner = db.users[0];

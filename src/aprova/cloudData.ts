@@ -61,6 +61,20 @@ function toJson(value: AprovaDb | CloudStudyState): Json {
   return parse(JSON.stringify(value));
 }
 
+// Existing cloud versions win; a new device contributes only previously unimported rows.
+export function mergeLocalAccount(cloud: AprovaDb, local: AprovaDb, user: User): AprovaDb {
+  const imported = privateAccountDb(local, user);
+  const merged = structuredClone(cloud);
+  merged.records.push(...imported.records.filter((r) => !cloud.records.some((c) => c.id === r.id)));
+  merged.questions.push(...imported.questions.filter((r) => !cloud.questions.some((c) => c.id === r.id)));
+  merged.materials.push(...imported.materials.filter((r) => !cloud.materials.some((c) => c.id === r.id)));
+  merged.recs.push(...imported.recs.filter((r) => !cloud.recs.some((c) => c.id === r.id)));
+  merged.notifs.push(...imported.notifs.filter((r) => !cloud.notifs.some((c) => c.id === r.id)));
+  merged.xp.push(...imported.xp.filter((r) => !cloud.xp.some((c) => c.id === r.id)));
+  merged.claims.push(...imported.claims.filter((r) => !cloud.claims.some((c) => c.id === r.id && c.week === r.week)));
+  return merged;
+}
+
 const envelopeSchema = z.object({ db: z.looseObject({}), local: z.record(z.string(), z.json()).default({}) });
 
 export async function loadCloudAccount(user: User): Promise<CloudAccountData | null> {
