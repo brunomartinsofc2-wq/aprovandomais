@@ -82,7 +82,6 @@ function AprovaInner(): ReactElement {
     db,
     me,
     isCloudUser,
-    cloudStatus,
     route,
     query,
     dark,
@@ -395,7 +394,6 @@ function AprovaInner(): ReactElement {
       </aside>
 
       <main className="main">
-        {isCloudUser ? <div className="small muted" role="status" aria-live="polite">{cloudStatus === "saving" ? "Salvando na nuvem…" : cloudStatus === "error" ? "Falha ao salvar. A alteração foi desfeita; recarregue para tentar novamente." : "Dados privados · Salvos na nuvem"}</div> : null}
         <div className="sr" role="status" aria-live="polite">{routeAnnouncement}</div>
         {corruptedBackup === null ? null : (
           <div className="note" role="alert" style={{ marginBottom: 16 }}>

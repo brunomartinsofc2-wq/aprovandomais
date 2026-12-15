@@ -5,7 +5,7 @@ import type { ReactElement } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { deleteMyAccount } from "@/lib/account.functions";
 
-import { translateAuthError } from "../cloudAuth";
+import { syncCloudProfile, translateAuthError } from "../cloudAuth";
 import {
   PBKDF2_ITERATIONS,
   deleteUserAccount,
@@ -228,7 +228,7 @@ export function SettingsPage(): ReactElement {
     .map((m) => getUser(db, m.b))
     .filter((u) => u !== undefined);
 
-  const saveAccount = (e: React.SyntheticEvent<HTMLFormElement>): void => {
+  const saveAccount = async (e: React.SyntheticEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     const cleanUn = username.trim().toLowerCase();
     const errs: AccountErrors = {};
@@ -245,6 +245,13 @@ export function SettingsPage(): ReactElement {
     setAccErrs(errs);
     if (errs.name !== undefined || errs.username !== undefined) {
       return;
+    }
+    if (isCloudUser) {
+      const res = await syncCloudProfile({ ...me, name: name.trim(), username: cleanUn });
+      if (!res.ok) {
+        setAccErrs({ username: res.error ?? "Não foi possível salvar." });
+        return;
+      }
     }
     mutate((draft) => {
       const u = getUser(draft, me.id);
@@ -396,7 +403,7 @@ export function SettingsPage(): ReactElement {
           <div className="card-h">
             <h2><Icon name="user" /> Conta</h2>
           </div>
-          <form className="stack" noValidate onSubmit={saveAccount}>
+          <form className="stack" noValidate onSubmit={(e) => void saveAccount(e)}>
             <div className="form-grid">
               <div className={accErrs.name === undefined ? "field" : "field bad"}>
                 <label htmlFor="f-set-name">Nome</label>
