@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactElement } from "react";
+import { createPortal } from "react-dom";
 
 interface TipState {
   title: string;
@@ -131,13 +132,17 @@ function ChartTooltip({ tip }: { tip: TipState | null }): ReactElement | null {
   }
   const left = Math.min(Math.max(8, tip.x + 14), window.innerWidth - 220);
   const top = Math.max(8, tip.y - 68);
-  return (
+  // Rendered in a portal on <body>: the tooltip is position: fixed with viewport coordinates, and any
+  // animated/transformed ancestor (e.g. the page's `.view` rise animation) would otherwise become its
+  // containing block and shift it away from the cursor.
+  return createPortal(
     <div className="tip" role="status" style={{ left, top }}>
       <b>{tip.title}</b>
       {tip.lines.map((line, i) => (
         <div key={i}>{line}</div>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
