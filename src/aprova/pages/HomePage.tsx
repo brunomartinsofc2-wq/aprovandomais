@@ -761,7 +761,7 @@ export function HomePage(): ReactElement {
 
         <section className="card c-cmp">
           <div className="card-h">
-            <h2><Icon name="bar" /> Metas x Rresultados</h2>
+            <h2><Icon name="bar" /> Metas x Resultados</h2>
             <div className="tabs" role="tablist">
               <button
                 type="button"
