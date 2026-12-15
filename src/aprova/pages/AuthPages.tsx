@@ -128,7 +128,7 @@ function AuthFrame({ children }: { children: ReactNode }): ReactElement {
           <span>Aprova</span>
         </a>
         <div className="auth-copy">
-          <h1>Estude melhor.<span>Conquiste mais.</span></h1>
+          <h1>Estude melhor<span>Conquiste mais</span></h1>
           <p>
             Sua jornada rumo ao ENEM começa aqui. Organize seus estudos, acompanhe sua evolução e mantenha o foco até o dia da prova.
           </p>
