@@ -73,7 +73,7 @@ export const SUBJECTS: ReadonlyArray<SubjectInfo> = [
   {
     id: "cn",
     name: "Ciências da Natureza",
-    short: "CN",
+    short: "Ciencia",
     color: "#00A6D6",
     topics: [
       "Cinemática",
